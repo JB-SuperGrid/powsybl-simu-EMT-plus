@@ -288,8 +288,14 @@ final class EmtpBlackBoxes {
      * alpha-beta - as upstream's ATP, PSCAD and Xyce turn a DLL's three-phase outputs -, on top of the step every EMF of this backend is put
      * ahead. Measured 2026-11-22 on {@code vsc-monopole-infinite-buses-2-blackbox}: parked in the frame itself, VSC1's EMF turned back
      * 0.0087 rad at the first call and its Q started 0.014 pu under the load flow's, 4.7e-3 off the white control at 0.2 s, still
-     * settling - as upstream measured ATP's before it turned them; a step back, 1e-6. Starting its PLL a step on ({@code Theta0 +
-     * w Dt}) changed nothing: the indices, not the DLL's frame, are late.
+     * settling - as upstream measured ATP's before it turned them; a step back, 1e-6.
+     *
+     * <p>Its frame's initial angle ({@code TERMINAL_VOLTAGE_ANGLE_RAD}) is given a step back, {@code angle0 - w Dt}: the DLL's frame turns
+     * from it at its first call, whose outputs the source takes a step later. A grid-following control's PLL pulls its frame back onto the
+     * bus whatever it starts on (VSC1 of {@code vsc-monopole-infinite-buses-2-blackbox}: 2.4e-8, 2.7e-8 and 2.4e-8 in P with the angle a
+     * step back, on it or a step on); a grid-forming control's frame is its EMF's, and a step off stays. Measured 2026-11-29 on {@code
+     * gfm_vsc.dll}'s VSC2 of {@code vsc-monopole-infinite-buses-3-blackbox} at 0.2 s, against its white control: 3.5e-2 pu off in P with the
+     * angle a step on, 1.7e-2 on it, 2.8e-6 a step back - the bus voltages 3.3e-4, 1.6e-4, 2.3e-8.
      */
     static void converterControl(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
                                  String[] v, String[] i, double angle0, double omega, double timeStepSeconds) {
@@ -336,7 +342,7 @@ final class EmtpBlackBoxes {
                 case ACTIVE_POWER_PU -> initial.activePower();
                 case REACTIVE_POWER_PU -> initial.reactivePower();
                 case TERMINAL_VOLTAGE_MAGNITUDE_PU -> initial.terminalVoltage();
-                case TERMINAL_VOLTAGE_ANGLE_RAD -> angle0;
+                case TERMINAL_VOLTAGE_ANGLE_RAD -> angle0 - omega * timeStepSeconds;
                 case DC_VOLTAGE_PU -> vdc0;
                 case AC_VOLTAGE_BASE_PEAK_KV -> vbpk / 1.0e3;
                 case DC_VOLTAGE_BASE_KV -> initial.dcNominalVoltage();

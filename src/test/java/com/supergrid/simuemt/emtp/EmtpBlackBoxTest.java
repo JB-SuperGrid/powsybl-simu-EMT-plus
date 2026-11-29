@@ -484,4 +484,134 @@ class EmtpBlackBoxTest {
         }
         softly.assertAll();
     }
+
+    /**
+     * The excitation, its stabilizer and the turbine-governor in one black box ({@code 2c46b376}): {@code avr_pss1a_tgov1_win32.dll} on the
+     * terminal voltage and the speed, its field voltage on the machine's, its power on the mass's ({@code Pm_1}), its stabilizer's output
+     * recorded as a typed PSS1A's; one device.
+     */
+    @Test
+    void writesTheExcitationWithItsPssAndTheGovernorsDllDevice(@TempDir Path tempDir) throws IOException {
+        Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor());
+        List<String> netlist = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        assertThat(tempDir.resolve("avr_pss1a_tgov1_win32.dll")).exists();
+        int device = netlist.indexOf("_cm_dll;GEN_BBX;5;5;GEN_Vf,GEN_BBPM,GEN_VS,GEN_VT,GEN_Omega_1,");
+        assertThat(device).as("the black box's device").isNotNegative();
+        assertThat(netlist.get(device + 1)).isEqualTo("3,2,3,S0,");
+        assertThat(netlist.stream().filter(line -> line.startsWith("_cm_dll;"))).hasSize(1);
+        assertThat(netlist).contains("_c_fu;GEN_PM;2;2;GEN_Pm_1,GEN_BBPM,", "_c_fu;GEN_EFD;2;2;GEN_EFD,GEN_Vf,", "_c_fu;GEN_P1VS;2;2;GEN_P1VS,GEN_VS,")
+                .anyMatch(line -> line.startsWith("_SM;GENa;") && line.contains("GEN_Pm_1,GEN_Vf,"));
+    }
+
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxAvrWithItsPssAndGovernorRunsAsItsWhiteModels} ({@code 2c46b376}) in
+     * EMTP, through a fault - EMTP steps no load -: the islanded machine's simplified AVR, PSS1A and TGOV1 as this backend writes them and
+     * as {@code avr_pss1a_tgov1_win32.dll}, one device on the terminal voltage and the speed giving the field voltage, the power and the
+     * stabilizer's output, phase A of B2 faulted from 0.3 to 0.4 s, run 3 s; the power, the speed, Vs and the bus voltages held as Kestrel
+     * holds them, the bus voltages 1e-5 as the excitation with the governor alone's.
+     *
+     * <p>Run 2026-11-29, Vs up to 0.088: the power within 1.1e-6, the speed 2.4e-7, Vs 2.8e-6, the bus voltages 5.8e-6 - the DLL fed the
+     * step's own inputs.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxAvrWithItsPssAndGovernorRunsAsItsWhiteModels() {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY);
+        Path blackBoxNetlist = EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor()),
+                Path.of("target", "emtp", "black-box-avr-pss-governor"), settings, List.of(FAULT));
+        EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
+        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrPss1aAndTgov1()),
+                Path.of("target", "emtp", "black-box-avr-pss-governor-white"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(blackBoxNetlist.resolveSibling("avr_pss1a_tgov1_win32.dll")).as("the DLL copied beside the netlist").exists();
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {1.00, 1.02}, {2.00, 2.02}, {2.96, 2.98}}) {
+            for (String[] signal : new String[][] {{"GEN_PM", "2.5e-6"}, {"GEN_DW", "2.5e-7"}, {"GEN_P1VS", "5e-5"}}) {
+                double expected = white.mean("control:" + signal[0], window[0], window[1]);
+                double actual = blackBox.mean("control:" + signal[0], window[0], window[1]);
+                System.out.printf(Locale.ROOT, "avr-pss-governor %s %.2f-%.2f s: white %+.6f, black box %+.2e%n", signal[0], window[0], window[1], expected,
+                        actual - expected);
+                softly.assertThat(actual).as("%s, %s-%s s", signal[0], window[0], window[1]).isCloseTo(expected, within(Double.parseDouble(signal[1])));
+            }
+            for (String bus : List.of("B1", "B2")) {
+                String scope = EmtpNetlistWriter.voltageScope(bus, 'A');
+                double expected = white.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = blackBox.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "avr-pss-governor %sA %.2f-%.2f s: black box %+.2e off white%n", bus, window[0], window[1], actual / expected - 1.0);
+                softly.assertThat(actual).as("%sA, %s-%s s", bus, window[0], window[1]).isCloseTo(expected, within(1e-5 * expected));
+            }
+        }
+        softly.assertAll();
+    }
+
+    /** Example 3's VSC2 under its grid-forming control: the core of it white ({@code -gfm}) or as {@code gfm_vsc_win32.dll} ({@code
+     * -blackbox}), the whole of it as the flat files give it (no suffix) or as that DLL ({@code -full-blackbox}). */
+    static Network gridFormingBench(String variant) {
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3" + variant, EmtExtensionsXmlReader::readNetwork);
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
+    /** Phase A of VSC2's bus, the grid-forming converter's, as upstream's solver tests fault it. */
+    private static final BusFault GRID_FORMING_FAULT = new BusFault("FLTA", "B2", 'A', 0.3, 0.35, FaultClearing.AT_CURRENT_ZERO);
+
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel} ({@code 4be43235}) in EMTP:
+     * example 3's VSC2 under the core of its grid-forming control as this backend writes it and as {@code gfm_vsc_win32.dll}, phase A of B2
+     * faulted from 0.3 to 0.35 s; held as Kestrel holds them out of the fault, but the bus voltages within 2e-5 and, in the fault, as the
+     * grid-following DLL ({@link #theReferenceBlackBoxConverterControlRunsAsItsWhiteModel}): its indices turned a step on.
+     *
+     * <p>Run 2026-11-29: the bus voltages 2.3e-8 before the fault, 3.3e-4 in it, 1.2e-5 just after, 6.1e-6 at 0.77 s; VSC2's P 2.8e-6 before,
+     * 2.9e-3 in the fault, 2.3e-3 in its virtual machine's swing at 0.77 s, its Q 5.1e-3 in the fault - the black box's unfiltered.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
+        compareGridForming("black-box-gfm", "-blackbox", "-gfm");
+    }
+
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxWholeGridFormingControlRunsAsItsWhiteModel} ({@code c41ce582}) in
+     * EMTP: example 3's whole grid-forming control - its steady-state current limit, its transient damping, its DC voltage droop - as this
+     * backend writes it from the flat files and as {@code gfm_vsc_win32.dll}, phase A of B2 faulted from 0.3 to 0.35 s; held as the core's.
+     *
+     * <p>Run 2026-11-29: the bus voltages 1.2e-8 before the fault, 4.2e-4 in it, 5.4e-6 just after, 1e-6 at 0.77 s; VSC2's P 4.4e-6 before,
+     * 1.7e-3 in the fault, 4.9e-5 at 0.77 s, its Q 2.5e-3 in the fault, its DC voltage 1.2e-3 just after it.
+     */
+    @Test
+    @Tag("emtp")
+    void theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
+        compareGridForming("black-box-gfm-full", "-full-blackbox", "");
+    }
+
+    /** The grid-forming bench {@code blackBoxVariant} against {@code whiteVariant}: the bus voltages within 2e-5 out of the fault, 5e-4 in
+     * it, the converters' powers and DC voltages within 3e-3 pu out of it, 6e-3 in it - upstream's PSCAD Free black box against its white
+     * control. */
+    private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant) {
+        Path blackBoxNetlist = EmtpNetlistWriter.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
+        EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
+        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(gridFormingBench(whiteVariant), Path.of("target", "emtp", name + "-white"), SETTINGS,
+                List.of(GRID_FORMING_FAULT)), EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(blackBoxNetlist.resolveSibling("gfm_vsc_win32.dll")).as("the DLL copied beside the netlist").exists();
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.76, 0.78}}) {
+            boolean inFault = window[0] > 0.3 && window[1] < 0.35;
+            for (String[] phase : new String[][] {{"B1", "A"}, {"B2", "A"}, {"B2", "B"}}) {
+                String scope = EmtpNetlistWriter.voltageScope(phase[0], phase[1].charAt(0));
+                double expected = white.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = blackBox.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "%s %s%s %.2f-%.2f s: black box %+.2e off white%n", name, phase[0], phase[1], window[0], window[1],
+                        actual / expected - 1.0);
+                double tolerance = inFault ? 5e-4 : 2e-5;
+                softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(tolerance * expected));
+            }
+            for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC")) {
+                // The black box's P and Q unfiltered, the white control's through its 1 ms measurement lag.
+                double expected = white.mean("control:" + signal, window[0], window[1]);
+                double actual = blackBox.mean("control:" + signal, window[0], window[1]);
+                System.out.printf(Locale.ROOT, "%s %s %.2f-%.2f s: white %.6f, black box %+.2e%n", name, signal, window[0], window[1], expected, actual - expected);
+                softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1]).isCloseTo(expected, within(inFault ? 6e-3 : 3e-3));
+            }
+        }
+        softly.assertAll();
+    }
 }
