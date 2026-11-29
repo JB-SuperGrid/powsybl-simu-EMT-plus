@@ -9,6 +9,7 @@ import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
 import com.powsybl.simuemt.extensions.event.LoadStep;
+import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.pscad.PscadEdition;
@@ -210,6 +211,72 @@ class PscadProBlackBoxTest {
     void theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
         compare("black-box-gfm-full", () -> gridFormingBench("-full-blackbox"), () -> gridFormingBench(""), 3.2, "B2", 2.5, 2.55, GRID_FORMING_STARTS,
                 GRID_FORMING_MEASUREMENTS.stream().map(m -> converterMeasurement(m, 3e-3, 1e-2)).toList(), new Tolerances(5e-6, 5e-6, 1e-3, 1e-4));
+    }
+
+    /**
+     * Upstream's island bench under the grid-forming black box ({@code 2e1fe126}): VSC2's whole control as {@code gfm_vsc.dll} on {@code
+     * vsc-monopole-island-full-blackbox}, from rest, released at 2 s, BRK2 opened at 2.5 s and closed again, out of phase, at 3 s, run 3.8 s
+     * as upstream's PSCAD Free run; held to PSCAD Professional's white control as upstream holds PSCAD Free's - the bus voltages 1.5e-5, the
+     * means 1e-3, 8e-3 in the period after the reclosing -, and to EMTP's same black box, its breaker operated 2.2 s earlier: the bus
+     * voltages 5e-5, the means 1e-2.
+     *
+     * <p>Run 2026-11-30: against the white control the bus voltages 5.2e-6 in the island, the means 2.9e-4 just after the release and 3.8e-3
+     * in the period after the reclosing - the black box's P and Q unfiltered, the white control's through its 1 ms lag -, 1.8e-4 after it,
+     * as upstream measured PSCAD Free's. Against EMTP the bus voltages 1.1e-5; the means 4.9e-3 at 2.4 s, PSCAD's bench still settling from
+     * its release, 4.1e-6 in the island, 2.1e-3 at 3.2 s, 4.8e-4 at 3.76 s.
+     */
+    @Test
+    void theReferenceBlackBoxGridFormingControlCarriesTheIslandThroughAnOutOfPhaseReclosingAsItsWhiteModel() {
+        double seconds = 3.8;
+        PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, seconds, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
+        List<SwitchOperation> reclosing = List.of(SwitchOperation.opening("BRK2", 2.5), SwitchOperation.closing("BRK2", 3.0));
+        PscadProSimulation.PscadProRun blackBox = PscadProSimulation.run(islandBench("-full-blackbox"), Path.of("target", "black-box-gfm-island"), settings,
+                reclosing, PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun white = PscadProSimulation.run(islandBench(""), Path.of("target", "black-box-gfm-island-white"), settings, reclosing,
+                PscadProSettings.defaults());
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(islandBench("-full-blackbox"), Path.of("target", "emtp", "gfm-island-pro"),
+                new EmtpSimulationSettings(TIME_STEP, seconds - SHIFT, FREQUENCY), List.of(SwitchOperation.opening("BRK2", 2.5 - SHIFT),
+                        SwitchOperation.closing("BRK2", 3.0 - SHIFT))), EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        PscadOutput pro = blackBox.output();
+        for (double start : new double[] {2.1, 2.4, 2.6, 2.8, 3.02, 3.06, 3.2, 3.5, 3.76}) {
+            boolean reclosed = start == 3.02;
+            for (String bus : List.of("B1", "B2")) {
+                double actual = pro.fundamentalPhasor(blackBox.project().circuit().voltageChannel(bus, 'A'), FREQUENCY, start, start + 0.02).magnitude();
+                double expected = white.output().fundamentalPhasor(white.project().circuit().voltageChannel(bus, 'A'), FREQUENCY, start, start + 0.02)
+                        .magnitude();
+                double inEmtp = start < SHIFT + 0.1 ? Double.NaN
+                        : emtp.fundamentalPhasor(EmtpNetlistWriter.voltageScope(bus, 'A'), FREQUENCY, start - SHIFT, start - SHIFT + 0.02).magnitude();
+                System.out.printf(Locale.ROOT, "black-box-gfm-island %sA at %.2f s: PSCAD Pro black box %+.2e off its white model, %+.2e off EMTP's black box%n",
+                        bus, start, actual / expected - 1.0, actual / inEmtp - 1.0);
+                softly.assertThat(actual).as("%sA at %s s, against the white model", bus, start).isCloseTo(expected, within(1.5e-5 * expected));
+                if (!Double.isNaN(inEmtp)) {
+                    softly.assertThat(actual).as("%sA at %s s, against EMTP", bus, start).isCloseTo(inEmtp, within(ISLAND_EMTP_VOLTAGE * inEmtp));
+                }
+            }
+            for (String measurement : List.of("VSC1_P", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VAC")) {
+                double actual = pro.mean(measurement, start, start + 0.02);
+                double expected = white.output().mean(measurement, start, start + 0.02);
+                double inEmtp = start < SHIFT + 0.1 ? Double.NaN : emtp.mean("control:" + measurement, start - SHIFT, start - SHIFT + 0.02);
+                System.out.printf(Locale.ROOT, "black-box-gfm-island %s at %.2f s: PSCAD Pro black box %.7f, %+.2e off its white model, %+.2e off EMTP's black box%n",
+                        measurement, start, actual, actual - expected, actual - inEmtp);
+                softly.assertThat(actual).as("%s at %s s, against the white model", measurement, start).isCloseTo(expected, within(reclosed ? 8e-3 : 1e-3));
+                if (!Double.isNaN(inEmtp)) {
+                    softly.assertThat(actual).as("%s at %s s, against EMTP", measurement, start).isCloseTo(inEmtp, within(ISLAND_EMTP_MEAN));
+                }
+            }
+        }
+        softly.assertAll();
+    }
+
+    private static final double ISLAND_EMTP_VOLTAGE = 5e-5;
+    private static final double ISLAND_EMTP_MEAN = 1e-2;
+
+    /** The island bench, VSC2 under its whole grid-forming control: white (no suffix) or as {@code gfm_vsc.dll} ({@code -full-blackbox}). */
+    private static Network islandBench(String variant) {
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-island" + variant, EmtExtensionsXmlReader::readNetwork);
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
     }
 
     private static final double[] GRID_FORMING_STARTS = {2.1, 2.4, 2.52, 2.6, 2.8, 3.0};

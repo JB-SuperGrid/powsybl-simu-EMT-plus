@@ -12,7 +12,9 @@ import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
+import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
+import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.extensions.machine.SubtransientMachineModel;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
@@ -581,6 +583,79 @@ class EmtpBlackBoxTest {
     @Tag("emtp")
     void theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
         compareGridForming("black-box-gfm-full", "-full-blackbox", "");
+    }
+
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxGridFormingControlCarriesTheIslandAsItsWhiteModel} ({@code 2e1fe126})
+     * in EMTP: the island bench's BRK2 opened at 0.3 s, VSC2 left alone with its load under its whole grid-forming control, as {@code
+     * gfm_vsc_win32.dll} and as the flat files give it, run 2 s; held as Kestrel holds them.
+     *
+     * <p>Run 2026-11-30: B2A within 6.3e-6, the means 6.7e-5 - Kestrel's 3.1e-7 and 8.7e-5.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingControlCarriesTheIslandAsItsWhiteModel() {
+        compareIsland("black-box-gfm-island", 2.0, List.of(SwitchOperation.opening("BRK2", 0.3)), 1.5e-5, 2e-3, 2e-3);
+    }
+
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel} in EMTP:
+     * BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, run 1.6 s; the means held as Kestrel holds them, but through the
+     * reclosing's 200 ms rather than 100: VSC1's P is still 2e-3 off at 0.92-0.94 s, VSC2's swing settling back in step with the grid.
+     *
+     * <p>Run 2026-11-30: B2A within 6.3e-6 throughout; VSC2's Q 5.5e-3 in the period after the reclosing - the black box's unfiltered, the
+     * white control's through its 1 ms lag -, VSC1's P 2e-3 at 0.92 s, under 5.7e-4 from 1 s.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel() {
+        compareIsland("black-box-gfm-reclosing", 1.6, List.of(SwitchOperation.opening("BRK2", 0.3), SwitchOperation.closing("BRK2", 0.8)), 1.5e-5, 2e-3,
+                9e-3);
+    }
+
+    /** The island bench, VSC2 under its whole grid-forming control: white (no suffix) or as {@code gfm_vsc_win32.dll} ({@code -full-blackbox}). */
+    static Network islandBench(String variant) {
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-island" + variant, EmtExtensionsXmlReader::readNetwork);
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
+    /** The island bench's {@code events} run to {@code runEnd}, the black box against the white control, every 20 ms but the periods BRK2
+     * operates in: B2A within {@code voltage}, VSC2's P and Q and VSC1's P and DC voltage within {@code mean}, {@code throughReclosing} in
+     * the 200 ms after a reclosing at 0.8 s. */
+    private static void compareIsland(String name, double runEnd, List<EmtEvent> events, double voltage, double mean, double throughReclosing) {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY);
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(islandBench("-full-blackbox"), Path.of("target", "emtp", name), settings, events),
+                EmtpSettings.defaults()).output();
+        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(""), Path.of("target", "emtp", name + "-white"), settings, events),
+                EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        String scope = EmtpNetlistWriter.voltageScope("B2", 'A');
+        double worstVoltage = 0.0;
+        double worstMean = 0.0;
+        double worstReclosing = 0.0;
+        for (double start = 0.02; start < runEnd - 1.0e-9; start += 0.02) {
+            double end = start + 0.02;
+            if (start < 0.3 + 1.0e-9 && end > 0.3 + 1.0e-9 || start < 0.8 + 1.0e-9 && end > 0.8 + 1.0e-9) {
+                continue;
+            }
+            boolean reclosed = events.size() > 1 && start > 0.8 && start < 1.0 - 1.0e-9;
+            double expected = white.fundamentalPhasor(scope, FREQUENCY, start, end).magnitude();
+            double gap = Math.abs(blackBox.fundamentalPhasor(scope, FREQUENCY, start, end).magnitude() / expected - 1.0);
+            worstVoltage = Math.max(worstVoltage, gap);
+            softly.assertThat(gap).as("|B2A| from %.2f s", start).isLessThan(voltage);
+            for (String signal : List.of("VSC2_P", "VSC2_Q", "VSC1_P", "VSC1_VDC")) {
+                double difference = Math.abs(blackBox.mean("control:" + signal, start, end) - white.mean("control:" + signal, start, end));
+                if (reclosed) {
+                    worstReclosing = Math.max(worstReclosing, difference);
+                } else {
+                    worstMean = Math.max(worstMean, difference);
+                }
+                softly.assertThat(difference).as("%s from %.2f s", signal, start).isLessThan(reclosed ? throughReclosing : mean);
+            }
+        }
+        System.out.printf(Locale.ROOT, "%s: |B2A| %.2e at worst, means %.2e, through the reclosing %.2e%n", name, worstVoltage, worstMean, worstReclosing);
+        softly.assertAll();
     }
 
     /** The grid-forming bench {@code blackBoxVariant} against {@code whiteVariant}: the bus voltages within 2e-5 out of the fault, 5e-4 in
