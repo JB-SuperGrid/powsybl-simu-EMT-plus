@@ -59,6 +59,17 @@ import static org.assertj.core.api.Assertions.within;
  * bus voltages 8.3e-6; through upstream's load rejection 1.7e-6, 1.6e-7 and 9.7e-6. Against EMTP through the fault: the power 1.2e-4,
  * the speed 2.9e-5, the bus voltages 1.3e-3 in the fault.
  *
+ * <p>Upstream's black boxes of {@code c41ce582}, run 2026-11-29. {@code avr_pss1a_tgov1.dll}, the excitation, its stabilizer and the
+ * turbine-governor in one DLL, against PSCAD Professional's own simplified AVR, PSS1A and TGOV1: through the fault the power 2.3e-6, the
+ * speed 4.7e-7, Vs 1.8e-5, the bus voltages 1.2e-5; through upstream's load rejection 7e-7, 1.2e-7 and 2.9e-6, as upstream measured
+ * PSCAD Free's. Against EMTP through the fault: the power 1.2e-4, the speed 3e-5, Vs 4.5e-4, the bus voltages 1.3e-3 in the fault.
+ * {@code gfm_vsc.dll} on example 3's VSC2, phase A of B2 faulted from 2.5 to 2.55 s, against PSCAD Professional's white control: the core
+ * of it - the bus voltages 2e-6, VSC2's P 3.1e-3 in its virtual machine's swing, the black box's P and Q unfiltered, the white control's
+ * through its 1 ms lag, as upstream measured PSCAD Free's -, the whole of it - 1.1e-6, VSC2's P and Q 1.1e-3 in the fault. Against EMTP,
+ * PSCAD's bench started from rest and released at 2 s, its virtual machine swinging from there, EMTP's from the steady state: the core
+ * control's bus voltages 6.7e-4 in the fault, 1.4e-4 out of it, VSC2's P 2.1e-2 - upstream's PSCAD Free against Xyce 4.1e-4 and 2e-2 -;
+ * the whole control's, its angle held to its PLL's, 4.9e-4, 4e-5 and 5.3e-3 (VSC1's P).
+ *
  * <p>Tagged {@code pscad} and {@code emtp}: run with {@code mvn test -Ppscad,emtp}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
@@ -165,6 +176,53 @@ class PscadProBlackBoxTest {
                 ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1(), 1.5e-5);
     }
 
+    /** Upstream's excitation, stabilizer and turbine-governor in one black box ({@code 2c46b376}, {@code avr_pss1a_tgov1.dll}) through the
+     * fault, against PSCAD Professional's simplified AVR, PSS1A and TGOV1 and against EMTP's same black box. */
+    @Test
+    void theReferenceBlackBoxAvrWithItsPssAndTheGovernorRunsAsItsWhiteModelsThroughAFault() {
+        compare("black-box-avr-pss-governor", () -> ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor()),
+                () -> ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrPss1aAndTgov1()), 5.0, "B2", 2.5, 2.6,
+                new double[] {2.4, 2.52, 2.65, 3.0, 4.0, 4.96}, List.of(STABILIZER, GOVERNOR_POWER, SPEED_WITH_PSS), REGULATED);
+    }
+
+    /** The speed under a stabilizer too, which the fault swings up to 4.9e-3 pu: within 7e-7 of the white models (4.7e-7 measured). */
+    private static final Measurement SPEED_WITH_PSS = new Measurement("GEN_W", "control:GEN_DW", 1.0, 7e-7, 1e-4);
+
+    /** The same through upstream's own scenario for it, the islanded machine's 40 % load rejection, held to PSCAD Professional's white
+     * models as the excitation with the governor's. */
+    @Test
+    void theReferenceBlackBoxAvrWithItsPssAndTheGovernorRunsAsItsWhiteModelsThroughALoadRejection() {
+        rejection("black-box-avr-pss-governor-rejection", ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor(),
+                ExampleNetworks.createTwoBusNetworkWithAvrPss1aAndTgov1(), 1.5e-5);
+    }
+
+    /** Upstream's grid-forming black box ({@code 4be43235}, {@code gfm_vsc.dll}) on example 3's VSC2, the core of its control, phase A of
+     * B2 faulted at 2.5 s: against PSCAD Professional's white core control ({@code -gfm}) and against EMTP's same black box. */
+    @Test
+    void theReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
+        compare("black-box-gfm", () -> gridFormingBench("-blackbox"), () -> gridFormingBench("-gfm"), 3.2, "B2", 2.5, 2.55, GRID_FORMING_STARTS,
+                GRID_FORMING_MEASUREMENTS.stream().map(m -> converterMeasurement(m, 6e-3, 3e-2)).toList(), new Tolerances(5e-6, 5e-6, 1e-3, 2.5e-4));
+    }
+
+    /** The same black box with example 3's whole grid-forming control in it ({@code c41ce582}): against the flat files' control in PSCAD
+     * Professional and against EMTP's same black box. */
+    @Test
+    void theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
+        compare("black-box-gfm-full", () -> gridFormingBench("-full-blackbox"), () -> gridFormingBench(""), 3.2, "B2", 2.5, 2.55, GRID_FORMING_STARTS,
+                GRID_FORMING_MEASUREMENTS.stream().map(m -> converterMeasurement(m, 3e-3, 1e-2)).toList(), new Tolerances(5e-6, 5e-6, 1e-3, 1e-4));
+    }
+
+    private static final double[] GRID_FORMING_STARTS = {2.1, 2.4, 2.52, 2.6, 2.8, 3.0};
+    private static final List<String> GRID_FORMING_MEASUREMENTS = List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC");
+
+    /** Example 3's VSC2 under its grid-forming control: the core white ({@code -gfm}) or as {@code gfm_vsc.dll} ({@code -blackbox}), the
+     * whole as the flat files give it (no suffix) or as that DLL ({@code -full-blackbox}). */
+    private static Network gridFormingBench(String variant) {
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3" + variant, EmtExtensionsXmlReader::readNetwork);
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
     /** {@code blackBoxNetwork} and {@code whiteNetwork} from rest, released at 2 s, the load stepped to 0.6 of its own at 2.7 s, run 7.2 s:
      * the power within 2.5e-6, the speed 3.5e-7, B1A and B2A {@code voltageTolerance}. */
     private static void rejection(String name, Network blackBoxNetwork, Network whiteNetwork, double voltageTolerance) {
@@ -251,7 +309,12 @@ class PscadProBlackBoxTest {
 
     /** A converter's power or DC voltage, pu, recorded under the same name by the two solvers. */
     private static Measurement converterMeasurement(String name) {
-        return new Measurement(name, "control:" + name, 0.0, MEASUREMENT_TOLERANCE, EMTP_MEASUREMENT_TOLERANCE);
+        return converterMeasurement(name, MEASUREMENT_TOLERANCE, EMTP_MEASUREMENT_TOLERANCE);
+    }
+
+    /** The same, held within {@code white} to the white model, {@code emtp} to EMTP. */
+    private static Measurement converterMeasurement(String name, double white, double emtp) {
+        return new Measurement(name, "control:" + name, 0.0, white, emtp);
     }
 
     /**
