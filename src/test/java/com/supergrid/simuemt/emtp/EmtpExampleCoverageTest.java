@@ -142,6 +142,7 @@ class EmtpExampleCoverageTest {
             "createTwoBusNetworkWithOpenSwitchBetweenTwoFeeders",
             "createTwoBusNetworkWithDeadFeederBehindOpenSwitch",
             "vsc-monopole-island",
+            "vsc-monopole-island-full-blackbox",
             "createWindTurbineNetwork",
             "createFourBusNetworkWithThreeWindingsTransformerMagnetizingBranchAndTap",
             "createFourBusNetworkWithPhaseShiftingLegAndWindings",
