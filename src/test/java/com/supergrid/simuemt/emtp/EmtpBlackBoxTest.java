@@ -173,6 +173,22 @@ class EmtpBlackBoxTest {
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("its control is a black box");
     }
 
+    /** A whole converter's DLL device: its three EMFs per unit and its DC current out - the EMFs taken as they are, the DC current on its
+     * rating over the DC voltage base in place of the EMFs' power over the DC voltage -, the same inputs as a control's. */
+    @Test
+    void writesTheWholeConvertersDllDevice(@TempDir Path tempDir) throws IOException {
+        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(gridFormingBench("-converter-blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+
+        assertThat(tempDir.resolve("gfm_converter_win32.dll")).as("the DLL copied beside the netlist").exists();
+        int device = lines.indexOf("_cm_dll;VSC2_BBX;11;11;VSC2Ma,VSC2Mb,VSC2Mc,VSC2Idc,VSC2Va,VSC2Vb,VSC2Vc,VSC2Ia,VSC2Ib,VSC2Ic,");
+        assertThat(device).as("the DLL's device").isNotNegative();
+        assertThat(lines.subList(device + 1, device + 3)).containsExactly("VSC2Vdc,", "4,7,3,S0,");
+        int emf = lines.indexOf("_c_fu;VSC2Ea;3;3;VSC2Ea,VSC2Ma,VSC2Vdc,");
+        assertThat(lines.get(emf + 2)).isEqualTo("u[1]+0*u[2]");
+        int dcCurrent = lines.indexOf("_c_fu;VSC2_IDCF;4;4;VSC2_IDCS,VSC2Idc,VSC2_VDP,VSC2_VDR,");
+        assertThat(lines.get(dcCurrent + 2)).isEqualTo("u[1]*500.0000000000000+0*(u[2]-u[3])");
+    }
+
     /**
      * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxConverterControlRunsAsItsWhiteModel} in EMTP: example 2's VSC1 under
      * the core of its grid-following control as this backend writes it and as {@code gfl_vsc_win32.dll}, phase A of B1 faulted from 0.3 to
@@ -546,7 +562,8 @@ class EmtpBlackBoxTest {
     }
 
     /** Example 3's VSC2 under its grid-forming control: the core of it white ({@code -gfm}) or as {@code gfm_vsc_win32.dll} ({@code
-     * -blackbox}), the whole of it as the flat files give it (no suffix) or as that DLL ({@code -full-blackbox}). */
+     * -blackbox}), the whole of it as the flat files give it (no suffix) or as that DLL ({@code -full-blackbox}); or VSC2 whole, its
+     * electrical part with that control, as {@code gfm_converter_win32.dll} ({@code -converter-blackbox}). */
     static Network gridFormingBench(String variant) {
         Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3" + variant, EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
@@ -568,7 +585,7 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
-        compareGridForming("black-box-gfm", "-blackbox", "-gfm");
+        compareGridForming("black-box-gfm", "-blackbox", "-gfm", "gfm_vsc_win32.dll");
     }
 
     /**
@@ -582,7 +599,7 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel() {
-        compareGridForming("black-box-gfm-full", "-full-blackbox", "");
+        compareGridForming("black-box-gfm-full", "-full-blackbox", "", "gfm_vsc_win32.dll");
     }
 
     /**
@@ -595,7 +612,7 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxGridFormingControlCarriesTheIslandAsItsWhiteModel() {
-        compareIsland("black-box-gfm-island", 2.0, List.of(SwitchOperation.opening("BRK2", 0.3)), 1.5e-5, 2e-3, 2e-3);
+        compareIsland("black-box-gfm-island", "-full-blackbox", 2.0, List.of(SwitchOperation.opening("BRK2", 0.3)), 1.5e-5, 2e-3, 2e-3);
     }
 
     /**
@@ -609,23 +626,68 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel() {
-        compareIsland("black-box-gfm-reclosing", 1.6, List.of(SwitchOperation.opening("BRK2", 0.3), SwitchOperation.closing("BRK2", 0.8)), 1.5e-5, 2e-3,
+        compareIsland("black-box-gfm-reclosing", "-full-blackbox", 1.6, List.of(SwitchOperation.opening("BRK2", 0.3), SwitchOperation.closing("BRK2", 0.8)), 1.5e-5, 2e-3,
                 9e-3);
     }
 
-    /** The island bench, VSC2 under its whole grid-forming control: white (no suffix) or as {@code gfm_vsc_win32.dll} ({@code -full-blackbox}). */
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxGridFormingConverterRunsAsItsWhiteModel} ({@code fabd4f11}) in EMTP: example
+     * 3's VSC2 whole - its electrical part with its whole grid-forming control - as {@code gfm_converter_win32.dll}, this backend building
+     * its phase reactor and DC capacitor around the EMFs and the DC current it returns, against that control as the flat files give it,
+     * phase A of B2 faulted from 0.3 to 0.35 s; held as the whole control's DLL ({@link
+     * #theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel}).
+     *
+     * <p>Run 2026-11-30: the bus voltages 1.3e-8 before the fault, 4.2e-4 in it, 8.1e-6 just after, 1.1e-6 at 0.77 s; VSC2's P 4.5e-6
+     * before, 1.7e-3 in the fault, 6.8e-6 at 0.77 s, its Q 2.5e-3 in the fault, its DC voltage 1.3e-3 just after it; VSC1's P 2.4e-3 in the
+     * fault - the control's DLL's 1.4e-3.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingConverterRunsAsItsWhiteModel() {
+        compareGridForming("black-box-gfm-converter", "-converter-blackbox", "", "gfm_converter_win32.dll");
+    }
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxGridFormingConverterCarriesTheIslandAsItsWhiteModel} ({@code fabd4f11}) in
+     * EMTP: the island bench's BRK2 opened at 0.3 s, VSC2 whole as {@code gfm_converter_win32.dll}, run 2 s; held as the whole control's
+     * DLL ({@link #theReferenceBlackBoxGridFormingControlCarriesTheIslandAsItsWhiteModel}).
+     *
+     * <p>Run 2026-11-30: B2A within 5.7e-6, the means 4.5e-5.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingConverterCarriesTheIslandAsItsWhiteModel() {
+        compareIsland("black-box-gfm-converter-island", "-converter-blackbox", 2.0, List.of(SwitchOperation.opening("BRK2", 0.3)), 1.5e-5, 2e-3, 2e-3);
+    }
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxGridFormingConverterRidesAnOutOfPhaseReclosingAsItsWhiteModel} ({@code
+     * fabd4f11}) in EMTP: BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, VSC2 whole as {@code gfm_converter_win32.dll}, run
+     * 1.6 s; held as the whole control's DLL ({@link #theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel}).
+     *
+     * <p>Run 2026-11-30: B2A within 5.7e-6 throughout; the means 5.5e-3 through the reclosing, 5.3e-4 out of it.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingConverterRidesAnOutOfPhaseReclosingAsItsWhiteModel() {
+        compareIsland("black-box-gfm-converter-reclosing", "-converter-blackbox", 1.6, List.of(SwitchOperation.opening("BRK2", 0.3),
+                SwitchOperation.closing("BRK2", 0.8)), 1.5e-5, 2e-3, 9e-3);
+    }
+
+    /** The island bench, VSC2 under its whole grid-forming control: white (no suffix) or as {@code gfm_vsc_win32.dll} ({@code
+     * -full-blackbox}); or VSC2 whole as {@code gfm_converter_win32.dll} ({@code -converter-blackbox}). */
     static Network islandBench(String variant) {
         Network network = ExampleNetworks.readVscBench("vsc-monopole-island" + variant, EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         return network;
     }
 
-    /** The island bench's {@code events} run to {@code runEnd}, the black box against the white control, every 20 ms but the periods BRK2
-     * operates in: B2A within {@code voltage}, VSC2's P and Q and VSC1's P and DC voltage within {@code mean}, {@code throughReclosing} in
+    /** The island bench's {@code events} run to {@code runEnd}, the black box {@code blackBoxVariant} against the white control, every 20
+     * ms but the periods BRK2 operates in: B2A within {@code voltage}, VSC2's P and Q and VSC1's P and DC voltage within {@code mean}, {@code throughReclosing} in
      * the 200 ms after a reclosing at 0.8 s. */
-    private static void compareIsland(String name, double runEnd, List<EmtEvent> events, double voltage, double mean, double throughReclosing) {
+    private static void compareIsland(String name, String blackBoxVariant, double runEnd, List<EmtEvent> events, double voltage, double mean, double throughReclosing) {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(islandBench("-full-blackbox"), Path.of("target", "emtp", name), settings, events),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(blackBoxVariant), Path.of("target", "emtp", name), settings, events),
                 EmtpSettings.defaults()).output();
         EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(""), Path.of("target", "emtp", name + "-white"), settings, events),
                 EmtpSettings.defaults()).output();
@@ -660,14 +722,14 @@ class EmtpBlackBoxTest {
 
     /** The grid-forming bench {@code blackBoxVariant} against {@code whiteVariant}: the bus voltages within 2e-5 out of the fault, 5e-4 in
      * it, the converters' powers and DC voltages within 3e-3 pu out of it, 6e-3 in it - upstream's PSCAD Free black box against its white
-     * control. */
-    private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant) {
+     * control; {@code dll} the binary copied beside the netlist. */
+    private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant, String dll) {
         Path blackBoxNetlist = EmtpNetlistWriter.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
         EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
         EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(gridFormingBench(whiteVariant), Path.of("target", "emtp", name + "-white"), SETTINGS,
                 List.of(GRID_FORMING_FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(blackBoxNetlist.resolveSibling("gfm_vsc_win32.dll")).as("the DLL copied beside the netlist").exists();
+        softly.assertThat(blackBoxNetlist.resolveSibling(dll)).as("the DLL copied beside the netlist").exists();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.76, 0.78}}) {
             boolean inFault = window[0] > 0.3 && window[1] < 0.35;
             for (String[] phase : new String[][] {{"B1", "A"}, {"B2", "A"}, {"B2", "B"}}) {

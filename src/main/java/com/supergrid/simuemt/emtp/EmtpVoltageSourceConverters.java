@@ -34,7 +34,7 @@ import com.powsybl.simuemt.extensions.hvdc.DcVoltageDroopLaw;
 import com.powsybl.simuemt.extensions.hvdc.HybridDcBreakerModel;
 import com.powsybl.simuemt.extensions.hvdc.LumpedDcLineModel;
 import com.powsybl.simuemt.extensions.hvdc.OvercurrentProtection;
-import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModel;
+import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModels;
 import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.extensions.hvdc.control.Ddsrf;
 import com.powsybl.simuemt.extensions.hvdc.control.DdsrfPll;
@@ -147,12 +147,12 @@ final class EmtpVoltageSourceConverters {
     /** Why {@code converter} cannot be written yet - empty if it can. */
     static List<String> unsupportedReasons(VoltageSourceConverter converter) {
         List<String> reasons = new ArrayList<>();
-        if (!(converter.getExtension(VoltageSourceConverterModel.class) instanceof AveragedVscModel
-                || converter.getExtension(VoltageSourceConverterModel.class) instanceof AveragedMmcModel)) {
+        if (!(VoltageSourceConverterModels.of(converter) instanceof AveragedVscModel
+                || VoltageSourceConverterModels.of(converter) instanceof AveragedMmcModel)) {
             reasons.add("its model is neither an averaged two-level VSC nor an averaged MMC");
             return reasons;
         }
-        AveragedConverterModel model = (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class);
+        AveragedConverterModel model = (AveragedConverterModel) VoltageSourceConverterModels.of(converter);
         if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl gridForming) {
             reasons.addAll(EmtpGridFormingControls.unsupportedReasons(gridForming));
         } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
@@ -163,7 +163,7 @@ final class EmtpVoltageSourceConverters {
             reasons.add("its PLL but the SRF and DDSRF ones are not written yet");
         }
         if (converter.getExtension(VscProtectionModel.class) != null && (!(converter.getExtension(VscProtectionModel.class) instanceof OvercurrentProtection)
-                || converter.getExtension(VoltageSourceConverterModel.class) instanceof AveragedMmcModel && converter.getExtension(DcEarthingModel.class) != null
+                || VoltageSourceConverterModels.of(converter) instanceof AveragedMmcModel && converter.getExtension(DcEarthingModel.class) != null
                 && !DcMidpointEarthing.valveWindingEarthed(converter))) {
             reasons.add("its protection but an overcurrent one - on an MMC earthed at its midpoint, with its valve winding earthed - is not"
                     + " written yet");
@@ -195,7 +195,7 @@ final class EmtpVoltageSourceConverters {
             reasons.add("converter '" + blocking.converterId() + "' is blocked, which the network has not");
         } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
             reasons.add("converter '" + converter.getId() + "' is blocked but its control is a black box, whose state is inside the binary");
-        } else if (converter.getExtension(VoltageSourceConverterModel.class) instanceof AveragedMmcModel && converter.getExtension(DcEarthingModel.class) != null
+        } else if (VoltageSourceConverterModels.of(converter) instanceof AveragedMmcModel && converter.getExtension(DcEarthingModel.class) != null
                 && !DcMidpointEarthing.valveWindingEarthed(converter)) {
             reasons.add("converter '" + converter.getId() + "' is blocked but it is an MMC earthed at its midpoint with its valve winding unearthed,"
                     + " which nothing then holds to earth");
@@ -382,7 +382,7 @@ final class EmtpVoltageSourceConverters {
      * never ({@link #blocking}). */
     static List<EmtpSynchronousMachines.Device> converter(VoltageSourceConverter converter, String[] phaseNodes, double offsetDegrees,
                                                           EmtpSimulationSettings settings, double blockingSeconds, double deblockingSeconds) {
-        AveragedConverterModel model = (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class);
+        AveragedConverterModel model = (AveragedConverterModel) VoltageSourceConverterModels.of(converter);
         AveragedVscInitialState initial = AveragedVscInitialState.of(converter, model);
         double omega = 2.0 * Math.PI * settings.nominalFrequencyHz();
         double vbpk = initial.peakPhaseVoltageBase();
@@ -637,11 +637,13 @@ final class EmtpVoltageSourceConverters {
         // The DC current: the EMFs' power over the DC voltage, less the chopper's. With a sequence each, the power of E = E+ e^j theta +
         // E- e^-j theta into I alike: each sequence's own and the twice-frequency ripple of each with the other, in the frame the EMF
         // was computed in.
-        String emfPower = emfPower(devices, id, initial, dualSequence, current, cos2, sin2);
+        // A black box covering the converter's electrical part gives that current itself, per unit of its rating over its DC voltage base.
+        boolean whole = VoltageSourceConverterModels.coversElectricalPart(converter);
+        String emfPower = whole ? EmtpBlackBoxes.dcCurrentOutput(id) : emfPower(devices, id, initial, dualSequence, current, cos2, sin2);
         String chopper = "";
         // Over its capacitor's voltage, where the power is exchanged - not over its DC terminal's, which an MMC's controls read beyond its
         // arms: there, the drop across them would be power the AC side has not given (upstream's 4cb857ab, every backend alike).
-        String capacitorSide = ((AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class)).measuresDcVoltageAtTerminal() ? id + "_VDK" : vPole;
+        String capacitorSide = ((AveragedConverterModel) VoltageSourceConverterModels.of(converter)).measuresDcVoltageAtTerminal() ? id + "_VDK" : vPole;
         List<String> dcInputs = new ArrayList<>(List.of(emfPower, capacitorSide, vReturn));
         String running = "";
         if (blockable) {
@@ -663,8 +665,10 @@ final class EmtpVoltageSourceConverters {
             }
         }
         String floor = number(DC_VOLTAGE_FLOOR_PU * dcBaseVolts);
-        devices.add(function(id + "_IDCF", dcCurrent, dcInputs, initial.dcCurrent() * 1.0e3, "u[1]*" + number(initial.baseApparentPower() * 1.0e6)
-                + "/(0.5*((u[2]-u[3])+" + floor + "+ABS((u[2]-u[3])-" + floor + ")))" + running + chopper));
+        devices.add(function(id + "_IDCF", dcCurrent, dcInputs, initial.dcCurrent() * 1.0e3, (whole
+                ? "u[1]*" + number(initial.baseApparentPower() * 1.0e6 / dcBaseVolts) + "+0*(u[2]-u[3])"
+                : "u[1]*" + number(initial.baseApparentPower() * 1.0e6) + "/(0.5*((u[2]-u[3])+" + floor + "+ABS((u[2]-u[3])-" + floor + ")))")
+                + running + chopper));
     }
 
     /**
@@ -809,7 +813,7 @@ final class EmtpVoltageSourceConverters {
      * there, beyond its arms. */
     static boolean chopperAtTerminal(VoltageSourceConverter converter) {
         return converter.getExtension(DcChopperModel.class) instanceof AveragedDcChopperModel
-                && ((AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class)).measuresDcVoltageAtTerminal();
+                && ((AveragedConverterModel) VoltageSourceConverterModels.of(converter)).measuresDcVoltageAtTerminal();
     }
 
     /** Whether {@code converter}'s protection restarts it automatically. */
@@ -887,7 +891,7 @@ final class EmtpVoltageSourceConverters {
             upInputs.add(id + "_VDP");
             upInputs.add(id + "_VDR");
             upExpression += withinBand(protection, "(u[2]-u[3])", base, 0.0);
-            if (((AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class)).blocksCapacitorDischarge()) {
+            if (((AveragedConverterModel) VoltageSourceConverterModels.of(converter)).blocksCapacitorDischarge()) {
                 boolean midpoint = converter.getExtension(DcEarthingModel.class) instanceof DcMidpointEarthing;
                 String plate = id + "_VCQ";
                 devices.add(element("_cI", id + "_PRCQ", List.of(id + "_CQ", "", id + "_ZERO", plate, id + "_PRCQI", id + "_PRCQP"), "-1,1E15,0,0,0,0,>v,0,0,"));
