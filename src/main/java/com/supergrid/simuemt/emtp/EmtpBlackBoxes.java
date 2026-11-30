@@ -20,6 +20,7 @@ import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
 import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
+import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModels;
 import com.powsybl.simuemt.extensions.pss.Pss1AModel;
 import com.powsybl.simuemt.extensions.pss.PssModel;
 
@@ -284,6 +285,11 @@ final class EmtpBlackBoxes {
      * parked in that frame for it ({@code <id>_ID}, {@code <id>_IQ}). Recorded as the other backends record a black-box control: P, Q,
      * |V| and Vdc, unfiltered ({@code control:<id>_P}, {@code _Q}, {@code _VAC}, {@code _VDC}).
      *
+     * <p>A black box covering the converter's electrical part too ({@code VoltageSourceConverterModels#coversElectricalPart}, upstream's
+     * {@code fabd4f11}) returns its EMFs themselves, per unit of the peak phase voltage, in place of {@code m Vdc / 2}, and the current it
+     * injects into its DC terminal 1 ({@link #dcCurrentOutput}), in place of the EMFs' power over the DC voltage; the power stage around
+     * them - reactor, capacitor, initial state - is the averaged converter its interface describes, as upstream's ATP and PSCAD build it.
+     *
      * <p>Its modulation indices are those of the step before: parked a step back ({@code <id>_THB}), they are turned a step on in
      * alpha-beta - as upstream's ATP, PSCAD and Xyce turn a DLL's three-phase outputs -, on top of the step every EMF of this backend is put
      * ahead. Measured 2026-11-22 on {@code vsc-monopole-infinite-buses-2-blackbox}: parked in the frame itself, VSC1's EMF turned back
@@ -352,21 +358,30 @@ final class EmtpBlackBoxes {
                         + initialValue.quantity() + " for a black-box control");
             });
         }
+        // Its modulation indices - or, a black box covering the converter's electrical part, its EMFs per unit and its DC current.
+        boolean whole = VoltageSourceConverterModels.coversElectricalPart(converter);
         String[] modulation = new String[3];
         List<String> outputs = new ArrayList<>();
         List<Double> initialOutputs = new ArrayList<>();
         for (BlackBoxSignal output : model.getOutputs()) {
+            if (output.quantity() == BlackBoxQuantity.DC_CURRENT_PU) {
+                outputs.add(dcCurrentOutput(id));
+                // The load flow's DC current into terminal 1, on the rating over the DC voltage base.
+                initialOutputs.add(initial.dcCurrent() * initial.dcNominalVoltage() / initial.baseApparentPower());
+                continue;
+            }
             int phase = switch (output.quantity()) {
-                case MODULATION_INDEX_A -> 0;
-                case MODULATION_INDEX_B -> 1;
-                case MODULATION_INDEX_C -> 2;
+                case MODULATION_INDEX_A, CONVERTER_EMF_A_PU -> 0;
+                case MODULATION_INDEX_B, CONVERTER_EMF_B_PU -> 1;
+                case MODULATION_INDEX_C, CONVERTER_EMF_C_PU -> 2;
                 default -> throw new PowsyblException("SimuEmt Plus: converter '" + converter.getId() + "': output '" + output.port() + "' gives "
                         + output.quantity() + ", which EMTP does not take from a black-box control");
             };
             modulation[phase] = id + "M" + "abc".charAt(phase);
             outputs.add(modulation[phase]);
-            // m = e / (Vdc / 2), at the load flow.
-            initialOutputs.add(2.0 * emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase)) / vdc0 * vbpk / dcBaseVolts);
+            double emf = emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase));
+            // e per unit itself, or m = e / (Vdc / 2), at the load flow.
+            initialOutputs.add(whole ? emf : 2.0 * emf / vdc0 * vbpk / dcBaseVolts);
         }
         devices.add(instance(id + "_BBX", model, outputs, initialOutputs, inputs, initialValues));
 
@@ -380,7 +395,7 @@ final class EmtpBlackBoxes {
         for (int k = 0; k < 3; k++) {
             emf[k] = id + "E" + "abc".charAt(k);
             devices.add(EmtpSynchronousMachines.function(emf[k], emf[k], List.of(modulation[k], dc), emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (k == 2 ? -1 : k)),
-                    "u[1]*u[2]*" + number(0.5 * dcBaseVolts / vbpk)));
+                    whole ? "u[1]+0*u[2]" : "u[1]*u[2]*" + number(0.5 * dcBaseVolts / vbpk)));
         }
         devices.add(EmtpVoltageSourceConverters.park(id + "_ED", id + "_ED", emf, before, "COS", 1.0, initial.directEmf(), false));
         devices.add(EmtpVoltageSourceConverters.park(id + "_EQ", id + "_EQ", emf, before, "SIN", 1.0, initial.quadratureEmf(), true));
@@ -393,6 +408,13 @@ final class EmtpBlackBoxes {
         EmtpVoltageSourceConverters.measurement(devices, id + "_Q", dq, "u[2]*u[3]-u[1]*u[4]", 0.0, initial.reactivePower());
         EmtpVoltageSourceConverters.measurement(devices, id + "_VAC", dq.subList(0, 2), "SQRT(u[1]*u[1]+u[2]*u[2])", 0.0, initial.terminalVoltage());
         EmtpVoltageSourceConverters.measurement(devices, id + "_VDC", List.of(dc), "u[1]", 0.0, vdc0);
+    }
+
+    /** The DC current per unit a black box covering {@code id}'s electrical part returns: the current it injects into its DC terminal 1,
+     * on its rating over its DC voltage base ({@code EmtpVoltageSourceConverters#emfsAndDcCurrent} takes it in place of the EMFs' power
+     * over the DC voltage). */
+    static String dcCurrentOutput(String id) {
+        return id + "Idc";
     }
 
     /**
