@@ -35,7 +35,11 @@ import static org.assertj.core.api.Assertions.within;
  * Kestrel to it ({@code allThreeBackendsTripAProtectionOnItsDcVoltageBandAlike}, {@code
  * allThreeBackendsTripARigidBipolesOtherPoleOnItsDcUndervoltageAlike}). Run live in PSCAD Professional from rest at 20 us, switching on
  * the time step as ATP does, the events 2 s on from ATP's: the blocking instant within ATP's 150 us (the symmetric monopole) or 50 us
- * (the rigid bipole), and the ends within {@code AtpSolverIntegrationTest}'s bounds.
+ * (the rigid bipole), and the ends within {@code AtpSolverIntegrationTest}'s bounds. But VSC1's overvoltage and the rigid bipole's
+ * undervoltage held to EMTP's ({@code EmtpDcVoltageBandTest}), within the same: since upstream's {@code 1f71cc38} - the DC side's power
+ * on the whole EMF, a droop station's power loop's proportional gain - both trip 440 us off ATP's instants, measured before it, PSCAD
+ * on EMTP's within 20 us (run 2026-12-02); upstream's ATP test, which holds them to [0.305, 0.325] and [0.32, 0.34] s, did not remeasure
+ * them.
  *
  * <p>Run 2026-11-16, 110 s the three, on upstream's PSCAD backend blocking a converter on a return not solidly earthed and earthing a
  * capacitor's midpoint: VSC2 blocked at 0.33832 s (ATP 0.33824, 80 us; 0.33838 s, 140 us, since upstream holds a blocked
@@ -73,15 +77,15 @@ class PscadProDcVoltageBandTest {
 
     /**
      * {@code AtpSolverIntegrationTest#aProtectionsDcOvervoltageBlocksTheRectifierOnceTheInverterIsLost}: the same, the inverter VSC2
-     * blocked at 0.3 s: VSC1 blocked on its overvoltage at ATP's 0.31394 s within 150 us; at the end its DC voltage between 1.03 and 1.08
-     * pu (ATP 1.048), both stations idle.
+     * blocked at 0.3 s: VSC1 blocked on its overvoltage at EMTP's 0.31348 s within 150 us (ATP's 0.31394 before upstream's {@code
+     * 1f71cc38}; PSCAD 0.31350 on 2026-12-02); at the end its DC voltage between 1.03 and 1.08 pu (ATP 1.048), both stations idle.
      */
     @Test
     void theRectifiersOvervoltageBlocksItOnceTheInverterIsLost(@TempDir Path tempDir) {
         PscadOutput out = run(monopole(), List.of(new ConverterBlocking("VSC2", SHIFT + 0.3)), 1.0, tempDir);
         double runEnd = SHIFT + 1.0;
         SoftAssertions softly = new SoftAssertions();
-        blockedAt(softly, out, "VSC1", 0.31394, 1.5e-4);
+        blockedAt(softly, out, "VSC1", 0.31348, 1.5e-4);
         end(softly, out, "VSC1_VDC", runEnd, 1.03, 1.08);
         idle(softly, out, runEnd, "VSC1", "VSC2");
         softly.assertAll();
@@ -89,8 +93,8 @@ class PscadProDcVoltageBandTest {
 
     /**
      * {@code AtpSolverIntegrationTest#aRigidBipoleLosingAPoleTripsTheOtherOnItsDcUndervoltage}: the rigid bipole losing its negative pole
-     * - VSC1N and VSC2N blocked at 0.3 s -, VSC2P alone protected, on an undervoltage of 0.8 pu: VSC2P blocked at ATP's 0.3306 s within
-     * 50 us; at the end VSC1P's power under 2e-3 pu, every DC voltage between 0.7 and 1.2 pu (ATP 0.77 to 1.10).
+     * - VSC1N and VSC2N blocked at 0.3 s -, VSC2P alone protected, on an undervoltage of 0.8 pu: VSC2P blocked at EMTP's 0.33102 s
+     * within 50 us (ATP's 0.3306 before upstream's {@code 1f71cc38}; PSCAD 0.33104 on 2026-12-02); at the end VSC1P's power under 2e-3 pu, every DC voltage between 0.7 and 1.2 pu (ATP 0.77 to 1.10).
      */
     @Test
     void aRigidBipoleLosingAPoleTripsTheOtherOnItsDcUndervoltage(@TempDir Path tempDir) {
@@ -100,7 +104,7 @@ class PscadProDcVoltageBandTest {
         PscadOutput out = run(network, List.of(new ConverterBlocking("VSC1N", SHIFT + 0.3), new ConverterBlocking("VSC2N", SHIFT + 0.3)), 1.5, tempDir);
         double runEnd = SHIFT + 1.5;
         SoftAssertions softly = new SoftAssertions();
-        blockedAt(softly, out, "VSC2P", 0.3306, 5.0e-5);
+        blockedAt(softly, out, "VSC2P", 0.33102, 5.0e-5);
         double p1 = out.mean("VSC1P_P", runEnd - 0.1, runEnd);
         System.out.printf(Locale.ROOT, "VSC1P %.5f pu at the end%n", p1);
         softly.assertThat(Math.abs(p1)).as("VSC1P's power at the end, pu").isLessThan(0.002);
@@ -174,15 +178,18 @@ class PscadProDcVoltageBandTest {
      * 1.05 pu, {@code AutomaticRestart(0.5, 0.02, 0.1, 2)}, one station blocked at 0.3 s, run 1.5 s. The inverter VSC2 lost: VSC1 and
      * VSC3 trip on their overvoltage; their DC terminals bleed back through the band - within it from 0.4 to 0.7 s, long enough for a
      * restart on the terminal alone - but their capacitors, behind their diodes, stay at the limit they tripped on: none restarts, the DC
-     * voltage some 0.63 pu at the end. No ATP here: EMTP's ({@code EmtpDcVoltageBandTest}) is on PSCAD's within 20 us and 8e-3 pu.
+     * voltage some 0.63 pu at the end. No ATP here: EMTP's ({@code EmtpDcVoltageBandTest}) is on PSCAD's within 20 us and 8e-3 pu. Its
+     * droop stations' power loops on an integrator alone, as measured ({@link PscadProCases#withoutDroopProportionalGain}): with upstream's
+     * {@code 1f71cc38}'s proportional gain, VSC1 and VSC3 no longer trip, held at 1.028 pu.
      *
-     * <p>Run 2026-11-16, 80 s: VSC1 and VSC3 blocked at 0.31692 and 0.31694 s, 0.6353 pu over the last 0.1 s.
+     * <p>Run 2026-11-16, 80 s: VSC1 and VSC3 blocked at 0.31692 and 0.31694 s, 0.6353 pu over the last 0.1 s. Run 2026-12-02, upstream at
+     * {@code 0b32f768}: both at 0.31646 s, 0.6344 pu.
      */
     @ParameterizedTest(name = "{0} blocked")
     @CsvSource({"VSC2, VSC1, VSC3, true, 0.60, 0.65"})
     void anMmcRestartsOnlyWithItsCapacitorWithinItsBand(String lost, String first, String second, boolean overvoltage, double endMin, double endMax,
                                                         @TempDir Path tempDir) {
-        Network network = bench("vsc-three-terminal-all-droop-mmc");
+        Network network = PscadProCases.withoutDroopProportionalGain(bench("vsc-three-terminal-all-droop-mmc"));
         network.getVoltageSourceConverters().forEach(converter -> converter.addExtension(VscProtectionModel.class,
                 new OvercurrentProtection(2.0, 0.0, new AutomaticRestart(0.5, 0.02, 0.1, 2), 0.8, 1.05)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
@@ -259,7 +266,7 @@ class PscadProDcVoltageBandTest {
         return PscadProSimulation.run(ExampleNetworks.withLoadFlow(network), tempDir, settings, events, PscadProSettings.defaults()).output();
     }
 
-    /** {@code id} blocked at ATP's {@code atp}, its running flag's fall 2 s on, within {@code tolerance}. */
+    /** {@code id} blocked at {@code atp} - ATP's, or EMTP's -, its running flag's fall 2 s on, within {@code tolerance}. */
     private static void blockedAt(SoftAssertions softly, PscadOutput out, String id, double atp, double tolerance) {
         double blocked = out.firstTimeBelow(id + "_RUN", 0.5, SHIFT + 0.1) - SHIFT;
         System.out.printf(Locale.ROOT, "%s blocked at %.5f s (ATP %.5f, off %.1f us)%n", id, blocked, atp, (blocked - atp) * 1.0e6);

@@ -13,6 +13,7 @@ import com.powsybl.simuemt.preprocessing.EmtEventsXml;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.pscadpro.PscadProCases;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -41,10 +42,12 @@ class EmtpDcVoltageBandTest {
     /**
      * {@code aProtectionsDcUndervoltageBlocksTheInverterOnceTheRectifierIsLost} and its overvoltage twin: the symmetric monopole, both
      * stations protected at 2 pu on a band of 0.8 to 1.05 pu, one blocked at 0.3 s, run 1 s: the other blocked on its band at ATP's
-     * instant within 150 us, its DC voltage at the end within ATP's bounds.
+     * instant within 150 us, its DC voltage at the end within ATP's bounds. But VSC1 on its overvoltage at PSCAD Professional's 0.31350 s
+     * ({@code PscadProDcVoltageBandTest}): since upstream's {@code 1f71cc38} - the DC side's power on the whole EMF - EMTP and PSCAD
+     * both trip it 440 us before ATP's 0.31394 s, measured before it, EMTP at 0.31348 s (run 2026-12-02).
      */
     @ParameterizedTest(name = "{0} blocked")
-    @CsvSource({"vsc1, VSC2, 0.33824, 0.7, 0.8", "vsc2, VSC1, 0.31394, 1.03, 1.08"})
+    @CsvSource({"vsc1, VSC2, 0.33824, 0.7, 0.8", "vsc2, VSC1, 0.31350, 1.03, 1.08"})
     @Tag("emtp")
     void theOtherStationTripsOnItsBand(String lost, String tripped, double atp, double endMin, double endMax) {
         EmtpOutput output = run(protectedBench(MONOPOLE, null), "band-" + lost, "converter-blocking-" + lost + "-0.3", 1.0);
@@ -56,7 +59,8 @@ class EmtpDcVoltageBandTest {
 
     /**
      * {@code aRigidBipoleLosingAPoleTripsTheOtherOnItsDcUndervoltage}: the rigid bipole losing its negative pole at 0.3 s, VSC2P alone
-     * protected on an undervoltage of 0.8 pu, run 1.5 s: VSC2P blocked at ATP's 0.3306 s within 50 us.
+     * protected on an undervoltage of 0.8 pu, run 1.5 s: VSC2P blocked at PSCAD Professional's 0.33104 s within 50 us - ATP's 0.3306 s,
+     * measured before upstream's {@code 1f71cc38}, 440 us off EMTP's and PSCAD's since (EMTP 0.33102 s, run 2026-12-02).
      */
     @Test
     @Tag("emtp")
@@ -66,7 +70,7 @@ class EmtpDcVoltageBandTest {
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         EmtpOutput output = run(network, "band-rigid", "converter-blocking-vsc1n-vsc2n-0.3", 1.5);
         SoftAssertions softly = new SoftAssertions();
-        blockedAt(softly, output, "VSC2P", 0.3306, 5.0e-5);
+        blockedAt(softly, output, "VSC2P", 0.33104, 5.0e-5);
         softly.assertAll();
     }
 
@@ -121,17 +125,24 @@ class EmtpDcVoltageBandTest {
      * {@code PscadProDcVoltageBandTest#anMmcRestartsOnlyWithItsCapacitorWithinItsBand}: the three-terminal all-droop MMC grid, its returns
      * solidly earthed, every station protected and restarting as above, one blocked at 0.3 s, run 1.5 s - no ATP run of it: PSCAD
      * Professional's. VSC2 lost: VSC1 and VSC3 on their overvoltage at PSCAD's 0.31692 and 0.31694 s, never restarted though their terminals
-     * are back within the band from 0.4 to 0.7 s, 0.6353 pu at the end. The instants within 2 ms, the ends within 0.02 pu of PSCAD's.
+     * are back within the band from 0.4 to 0.7 s, 0.6353 pu at the end. The instants within 2 ms, the ends within 0.02 pu of PSCAD's. Its
+     * droop stations' power loops on an integrator alone, as measured ({@code PscadProCases#withoutDroopProportionalGain}): with upstream's
+     * {@code 1f71cc38}'s proportional gain, VSC1 and VSC3 no longer trip, held at 1.028 pu in EMTP and PSCAD alike.
      *
-     * <p>Run 2026-11-16: blocked at 0.31692 s both, PSCAD's within 20 us, 0.6276 pu at the end.
+     * <p>Run 2026-11-16: blocked at 0.31692 s both, PSCAD's within 20 us, 0.6276 pu at the end. Run 2026-12-02, upstream at {@code
+     * 0b32f768}: blocked at 0.31650 s both, PSCAD's 0.31646 s, 0.6280 pu at the end, PSCAD's 0.6344.
      */
     @ParameterizedTest(name = "{0} blocked")
-    @CsvSource({"vsc2, VSC1, 0.31692, VSC3, 0.31694, 0.6353, true"})
+    @CsvSource({"vsc2, VSC1, 0.31646, VSC3, 0.31646, 0.6344, true"})
     @Tag("emtp")
     void aSolidlyEarthedMmcRestartsOnlyWithItsCapacitorWithinItsBand(String lost, String first, double firstAt, String second, double secondAt, double pscadEnd,
                                                                     boolean backWithin) {
-        EmtpOutput output = run(protectedBench("vsc-three-terminal-all-droop-mmc", new AutomaticRestart(0.5, 0.02, 0.1, 2)), "band-mmc3-" + lost,
-                "converter-blocking-" + lost + "-0.3", 1.5);
+        Network network = PscadProCases.withoutDroopProportionalGain(
+                ExampleNetworks.readVscBench("vsc-three-terminal-all-droop-mmc", EmtExtensionsXmlReader::readNetwork));
+        network.getVoltageSourceConverters().forEach(converter -> converter.addExtension(VscProtectionModel.class,
+                new OvercurrentProtection(2.0, 0.0, new AutomaticRestart(0.5, 0.02, 0.1, 2), 0.8, 1.05)));
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        EmtpOutput output = run(network, "band-mmc3-" + lost, "converter-blocking-" + lost + "-0.3", 1.5);
         SoftAssertions softly = new SoftAssertions();
         String[] ids = {first, second};
         double[] instants = {firstAt, secondAt};

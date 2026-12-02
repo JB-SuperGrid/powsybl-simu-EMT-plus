@@ -32,6 +32,7 @@ import com.powsybl.simuemt.extensions.arrester.ArresterPlacement;
 import com.powsybl.simuemt.extensions.arrester.SurgeArresters;
 import com.powsybl.simuemt.extensions.arrester.ZnOArresterModel;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
 import com.powsybl.simuemt.extensions.circuit.CoupledLineParameters;
 import com.powsybl.simuemt.extensions.circuit.ElectricalNodes;
 import com.powsybl.simuemt.extensions.circuit.LineEndShunt;
@@ -60,6 +61,7 @@ import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.extensions.event.VoltageReferenceStep;
 import com.powsybl.simuemt.extensions.excitation.Dc1AModel;
 import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
+import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
 import com.powsybl.simuemt.extensions.excitation.limiter.Dec2AModel;
 import com.powsybl.simuemt.extensions.governor.TGov3Model;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusEmf;
@@ -189,8 +191,10 @@ public final class EmtpNetlistWriter {
             }
             if (event instanceof PowerReferenceStep step) {
                 Generator stepped = network.getGenerator(step.generatorId());
-                if (stepped == null || !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null) {
-                    refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written");
+                if (stepped == null || !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null
+                        && !(BlackBoxModels.coversGovernor(stepped) && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU))) {
+                    refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written"
+                            + " or a black-box governor reading its deviation");
                 } else if (events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(step.generatorId())).count() > 1) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped more than once");
                 }
@@ -205,9 +209,13 @@ public final class EmtpNetlistWriter {
             }
             if (event instanceof VoltageReferenceStep voltageStep) {
                 Generator stepped = network.getGenerator(voltageStep.generatorId());
-                if (stepped == null || !EmtpSynchronousMachines.isMachine(stepped) || !(stepped.getExtension(ExcitationSystemModel.class) instanceof Dc1AModel dc1a)
-                        || !dc1a.isEnabled()) {
-                    refused.add("generator '" + voltageStep.generatorId() + "''s voltage reference is stepped, but it is no machine under a DC1A");
+                boolean blackBoxStepped = stepped != null && BlackBoxModels.coversExcitation(stepped)
+                        && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.VOLTAGE_REFERENCE_DEVIATION_PU);
+                ExcitationSystemModel excitation = stepped == null ? null : stepped.getExtension(ExcitationSystemModel.class);
+                boolean typedStepped = (excitation instanceof Dc1AModel || excitation instanceof SimplifiedAvrModel) && excitation.isEnabled();
+                if (stepped == null || !EmtpSynchronousMachines.isMachine(stepped) || !blackBoxStepped && !typedStepped) {
+                    refused.add("generator '" + voltageStep.generatorId() + "''s voltage reference is stepped, but it is no machine under a DC1A, a"
+                            + " simplified AVR or a black-box excitation reading its deviation");
                 } else if (events.stream().filter(e -> e instanceof VoltageReferenceStep v && v.generatorId().equals(voltageStep.generatorId())).count() > 1) {
                     refused.add("generator '" + voltageStep.generatorId() + "''s voltage reference is stepped more than once");
                 }

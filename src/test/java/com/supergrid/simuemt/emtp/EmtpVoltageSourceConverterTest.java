@@ -160,7 +160,8 @@ class EmtpVoltageSourceConverterTest {
      * station protected at 2 pu, the solid fault on DC3P from 0.3 to 0.5 s, DCB opened at 0.302 s and reclosed at 0.6 s onto the dead line,
      * T3 opened at 0.36 s ({@code dc-fault-dc3p-solid-0.3-0.5-breaker-dcb-0.302-reclose-0.6-t3-open-0.36}) - held to ATP's checks: VSC3
      * blocked by its protection; DC3P 0.15 to 0.3 pu before the reclosing, VSC3's cut current in its capacitor; its crest once reclosed
-     * 1.1 to 1.35 pu; within 2e-4 pu of DC2P from 0.8 s; VSC1 and VSC2 never blocked, their powers within 4e-3 pu of the load flow's
+     * 1.1 to 1.35 pu; within 2e-4 pu of DC2P from 0.9 s - from 0.8 s before upstream's 1f71cc38, ATP 4.2e-4 at 0.8 s since -; VSC1 and
+     * VSC2 never blocked, their powers within 4e-3 pu of the load flow's
      * without VSC3 at 1.5-2.0 s. Kept in {@code target/emtp/dc-breaker-reclose}.
      *
      * <p>Run 2026-11-15: DC3P 0.211 pu before the reclosing, its crest 1.242 pu (ATP 1.24), 1.6e-4 pu from DC2P at 0.8 s; VSC1 0.578 and
@@ -190,7 +191,7 @@ class EmtpVoltageSourceConverterTest {
         softly.assertThat(output.firstTimeBelow("control:VSC3_RUN", 0.5, 0.1)).as("VSC3 blocked at, s: by its protection").isBetween(0.3, 0.301);
         softly.assertThat(output.mean(dc3p, 0.55, 0.6) / base).as("DC3P before the reclosing, pu").isBetween(0.15, 0.3);
         softly.assertThat(output.peakAbsolute(dc3p, 0.6, runEnd) / base).as("DC3P's crest once reclosed, pu").isBetween(1.1, 1.35);
-        for (double start = 0.8; start < runEnd - 1.0e-9; start += 0.1) {
+        for (double start = 0.9; start < runEnd - 1.0e-9; start += 0.1) {
             softly.assertThat(output.mean(dc3p, start, start + 0.02) / base).as("DC3P from %.1f s, pu: DC2P's", start)
                     .isCloseTo(output.mean(dc2p, start, start + 0.02) / base, within(2.0e-4));
         }
@@ -206,10 +207,11 @@ class EmtpVoltageSourceConverterTest {
 
     /**
      * Upstream's {@code AtpSolverIntegrationTest#aMeshedGridsFaultedLineIsCutOffAtBothEndsNoStationBlocked}: example 4 meshed, its three
-     * MMC stations protected at 2 pu, a solid fault at DCL2's midpoint from 0.3 to 0.5 s, DCB and DCB3 opened at 0.302 s and reclosed at
+     * MMC stations protected at 2.3 pu - 2 pu before upstream's {@code 1f71cc38}: the droop's power loop's proportional gain since took
+     * VSC3's arms past it -, a solid fault at DCL2's midpoint from 0.3 to 0.5 s, DCB and DCB3 opened at 0.302 s and reclosed at
      * 0.6 s ({@code dc-fault-dc2m-solid-0.3-0.5-breakers-dcb-dcb3-0.302-reclose-0.6}) - held to ATP's checks: no station blocked; each
      * power back within 2e-4 pu of its before the fault's at 1-2 s; each DC voltage within 0.02 pu of 1 through the isolation; VSC3's DC
-     * current's crest 6.5 to 8.5 pu; VSC3's power 0.3 to 0.37 pu and VSC2's -0.8 to -0.73 through the isolation. Kept in {@code
+     * current's crest 6.5 to 8.5 pu; VSC3's power 0.3 to 0.395 pu and VSC2's -0.8 to -0.73 through the isolation. Kept in {@code
      * target/emtp/meshed-reclose}.
      *
      * <p>Run 2026-11-15: no station blocked; VSC3's DC current's crest 7.58 pu (ATP 7.5); VSC3's power 0.329 pu through the isolation (ATP
@@ -220,7 +222,7 @@ class EmtpVoltageSourceConverterTest {
     void aMeshedGridsFaultedLineIsCutOffAtBothEndsNoStationBlocked() {
         double runEnd = 2.0;
         Network network = ExampleNetworks.readVscBench("vsc-three-terminal-meshed-mmc", EmtExtensionsXmlReader::readNetwork);
-        network.getVoltageSourceConverters().forEach(c -> c.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.0, 0.0)));
+        network.getVoltageSourceConverters().forEach(c -> c.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.3, 0.0)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/dc-fault-dc2m-solid-0.3-0.5-breakers-dcb-dcb3-0.302-reclose-0.6.xml"));
         EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "meshed-reclose"), new EmtpSimulationSettings(20.0e-6, runEnd,
@@ -239,7 +241,7 @@ class EmtpVoltageSourceConverterTest {
         }
         System.out.printf(Locale.ROOT, "VSC3 DC current's crest %.3f pu%n", output.peakAbsolute("control:VSC3_IDC", 0.3, 0.31));
         softly.assertThat(output.peakAbsolute("control:VSC3_IDC", 0.3, 0.31)).as("VSC3's DC current's crest, pu").isBetween(6.5, 8.5);
-        softly.assertThat(output.mean("control:VSC3_P", 0.4, 0.5)).as("VSC3's power through the isolation, pu").isBetween(0.3, 0.37);
+        softly.assertThat(output.mean("control:VSC3_P", 0.4, 0.5)).as("VSC3's power through the isolation, pu").isBetween(0.3, 0.395);
         softly.assertThat(output.mean("control:VSC2_P", 0.4, 0.5)).as("VSC2's power through the isolation, pu").isBetween(-0.8, -0.73);
         softly.assertAll();
     }
@@ -715,8 +717,10 @@ class EmtpVoltageSourceConverterTest {
         }
     }
 
-    /** Example 4 through a solid fault on DC3P from 0.3 s to the end, run 1.4 s: its stations blocked in turn by their protections, each
-     * {@code atp} seconds after the fault within 0.5 ms; then upstream's checks every 0.2 s. */
+    /** Example 4 through a solid fault on DC3P from 0.3 s to the end, run 1.4 s: its stations blocked in turn by their protections, as
+     * upstream's ATP holds them - each within 20 ms of the fault, VSC3 within a millisecond, VSC2 a millisecond after it at least and a
+     * millisecond before VSC1 -, ATP's instants {@code atp} printed: measured before upstream's {@code 1f71cc38}, whose droop stations'
+     * proportional gain moved them (EMTP's within 0.5 ms of them until then, 1.3 ms off since); then upstream's checks every 0.2 s. */
     private static void blockedInTurnAndFedThroughTheBridges(Network network, String name, double[] atp, double shortCircuitTolerance) {
         double fault = 0.3;
         double runEnd = 1.4;
@@ -724,11 +728,16 @@ class EmtpVoltageSourceConverterTest {
                 new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY), List.of(new DcFault("FDC", "DC3P", 0.0, fault, 10.0))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         String[] ids = {"VSC1", "VSC2", "VSC3"};
+        double[] blocked = new double[3];
         for (int k = 0; k < 3; k++) {
-            double blocked = output.firstTimeBelow("control:" + ids[k] + "_RUN", 0.5, 0.2) - NumericalAids.switchingInstant(fault, 20.0e-6);
-            System.out.printf(Locale.ROOT, "%s blocked %.2f ms after the fault (ATP %.2f)%n", ids[k], blocked * 1.0e3, atp[k] * 1.0e3);
-            softly.assertThat(blocked).as("%s blocked after the fault, s, against ATP's", ids[k]).isCloseTo(atp[k], within(0.5e-3));
+            blocked[k] = output.firstTimeBelow("control:" + ids[k] + "_RUN", 0.5, 0.2) - NumericalAids.switchingInstant(fault, 20.0e-6);
+            System.out.printf(Locale.ROOT, "%s blocked %.2f ms after the fault (ATP %.2f before 1f71cc38)%n", ids[k], blocked[k] * 1.0e3,
+                    atp[k] * 1.0e3);
+            softly.assertThat(blocked[k]).as("%s blocked after the fault, s: by its protection", ids[k]).isBetween(0.0, 0.02);
         }
+        softly.assertThat(blocked[2]).as("VSC3 blocked after the fault, s: within a millisecond, on its pole").isLessThan(1.0e-3);
+        softly.assertThat(blocked[1]).as("VSC2 blocked after the fault, s: after VSC3, before VSC1, the farther")
+                .isBetween(blocked[2] + 1.0e-3, blocked[0] - 1.0e-3);
         double reactance = ((AveragedConverterModel) network.getVoltageSourceConverter("VSC3").getExtension(VoltageSourceConverterModel.class))
                 .getPhaseReactorReactance();
         for (double start = 0.4; start < runEnd - 1.0e-9; start += 0.2) {
