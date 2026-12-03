@@ -230,9 +230,10 @@ class PscadProConvertersTest {
      * 2.36 s, run 4.5 s: VSC3 blocked by its protection at ATP's 0.30084 s on, within the 2e-4 s Xyce and Kestrel are held to
      * ({@code BackendComparisonTest#allThreeBackendsClearADcFaultSelectivelyThroughADcBreaker}); DCB's arrester bringing DCL2's current to
      * nothing before VSC1's and VSC2's protections act, the two settling along their droops on the load flow with DCB open and VSC3 out;
-     * DC2P's crest within the 1.5 kV of ATP's 555.2 kV they are held to, under the arrester's reference voltage; DCL2's far end at the
-     * fault's potential. Run 2026-11-11: VSC3 blocked at 2.30084 s, DC2P's crest 554.9 kV - PSCAD's interpolated switching on ATP's here,
-     * 555.2 kV and 2.30086 s switched on the time step, Kestrel's.
+     * DC2P's crest within 1.5 kV of EMTP's 507.5 kV, under the arrester's reference voltage; DCL2's far end at the fault's potential.
+     * Run 2026-11-11: VSC3 blocked at 2.30084 s, DC2P's crest 554.9 kV - ATP's 555.2 then; since upstream's {@code 1f71cc38}, the droop
+     * stations' power loops' proportional gain ({@code VscControlTuning#droopActivePowerProportionalGain}), 507.5 kV in PSCAD Professional
+     * and EMTP alike (run 2026-12-03), VSC3 blocked at 2.30084 s.
      */
     @Test
     void aDcBreakerClearsADcFaultSelectively(@TempDir Path tempDir) {
@@ -270,7 +271,7 @@ class PscadProConvertersTest {
         System.out.printf(Locale.ROOT, "dc-breaker-selective: VSC3 blocked %.5f s; DC2P crest %.1f kV (arrester %.1f kV); DC2L from 2.7 s %.2f kV%n", vsc3Blocked,
                 crest / 1.0e3, arrester.referenceVoltage() / 1.0e3, farEnd / 1.0e3);
         softly.assertThat(crest).as("DC2P's crest, V: held under the breaker's arrester's").isLessThan(arrester.referenceVoltage());
-        softly.assertThat(crest / 1.0e3).as("DC2P's crest, kV: ATP's").isCloseTo(555.2, within(1.5));
+        softly.assertThat(crest / 1.0e3).as("DC2P's crest, kV: EMTP's").isCloseTo(507.5, within(1.5));
         softly.assertThat(farEnd).as("DC2L from 2.7 s, V: cut off from DC2P, at the fault's potential").isLessThan(1.0e3);
         softly.assertAll();
     }
@@ -278,7 +279,9 @@ class PscadProConvertersTest {
     /**
      * Example 4's MMC grid with its DC breaker, stations protected, VSC3 with a 2 pu/s recovery ramp, through the solid fault on DC3P
      * from 2.3 to 2.5 s cleared selectively, DCB reclosed at 2.6 s, T3 at 2.7 s, VSC3 deblocked at 2.8 s, run 4 s: VSC3 blocked by its
-     * protection until the deblocking and never again; the dead line recharged; VSC3 restarting from zero; the three back on before.
+     * protection until the deblocking and never again; the dead line recharged; VSC3 restarting from zero; its DC current's crest once
+     * deblocked 0.8 to 1.8 pu, as upstream's ATP test - 1.6 before its {@code 1f71cc38}, the droop's power loop's proportional gain since:
+     * 1.63 pu (run 2026-12-03) -; the three back on before.
      */
     @Test
     void anMmcStationRestartsAfterADcFault(@TempDir Path tempDir) {
@@ -296,7 +299,7 @@ class PscadProConvertersTest {
         softly.assertThat(out.peakAbsolute("V_DC3P", 2.6, runEnd) / 5.0e5).as("DC3P's crest once reclosed, pu").isBetween(1.1, 1.35);
         softly.assertThat(out.mean("VSC3_VAC", 2.75, 2.8)).as("VSC3's AC voltage before the deblocking, pu: T3 reclosed").isCloseTo(1.0, within(0.01));
         softly.assertThat(out.mean("VSC3_P", 2.8, 2.802)).as("VSC3's power over the deblocking's first 2 ms, pu: from zero").isCloseTo(0.0, within(0.01));
-        softly.assertThat(out.peakAbsolute("VSC3_IDC", 2.8, runEnd)).as("VSC3's DC current's crest once deblocked, pu").isBetween(0.8, 1.6);
+        softly.assertThat(out.peakAbsolute("VSC3_IDC", 2.8, runEnd)).as("VSC3's DC current's crest once deblocked, pu").isBetween(0.8, 1.8);
         for (String id : STATIONS) {
             System.out.printf(Locale.ROOT, "mmc-restart %s: P %.2e, DC %.2e off before's%n", id, out.mean(id + "_P", 3.8, runEnd) - out.mean(id + "_P", 2.2, 2.3),
                     out.mean(id + "_VDC", 3.8, runEnd) - out.mean(id + "_VDC", 2.2, 2.3));
@@ -367,9 +370,10 @@ class PscadProConvertersTest {
      * AtpSolverIntegrationTest#anMmcGridsDcBreakerClearsADcFaultSelectively}) and to what the three share ({@code
      * BackendComparisonTest#allThreeBackendsClearAnMmcGridsDcFaultSelectivelyThroughADcBreaker}): VSC3 blocked by its protection at ATP's
      * 0.30024 s on, within the 2e-4 s Xyce and Kestrel are held to; VSC1 and VSC2 never, settled at the end on the load flow with DCB open
-     * and VSC3 out; DC2P's crest within the 1.5 kV of ATP's 673.4 kV Xyce and Kestrel are held to. Switched on the time step, as ATP
-     * and Kestrel switch ({@code PscadSwitching.ON_TIME_STEP}): run 2026-11-10, 673.58 kV and VSC3 blocked at 2.30026 s, Kestrel's 0.30026
-     * s; PSCAD's interpolated switching, which opens DCB inside its step on less current, gave 665.7 kV, 1.1% under.
+     * and VSC3 out; DC2P's crest within 1.5 kV of EMTP's 678.5 kV. Switched on the time step, as ATP and Kestrel switch ({@code
+     * PscadSwitching.ON_TIME_STEP}): run 2026-11-10, 673.58 kV - ATP's 673.4 then - and VSC3 blocked at 2.30026 s, Kestrel's 0.30026 s;
+     * PSCAD's interpolated switching, which opens DCB inside its step on less current, gave 665.7 kV, 1.1% under. Since upstream's {@code
+     * 1f71cc38}, the droop stations' power loops' proportional gain, 679.8 kV (EMTP 678.5, VSC3 blocked at 0.30022 s; run 2026-12-03).
      */
     @Test
     void anMmcGridsDcBreakerClearsADcFaultSelectively(@TempDir Path tempDir) {
@@ -384,9 +388,9 @@ class PscadProConvertersTest {
         SoftAssertions softly = new SoftAssertions();
         double blocked = out.firstTimeBelow("VSC3_RUN", 0.5, 2.2);
         double crest = out.peakAbsolute("V_DC2P", 2.3, runEnd);
-        System.out.printf(Locale.ROOT, "mmc-dc-breaker-selective: VSC3 blocked %.6f s (ATP 2.30024); DC2P crest %.1f kV (ATP 673.4)%n", blocked, crest / 1.0e3);
+        System.out.printf(Locale.ROOT, "mmc-dc-breaker-selective: VSC3 blocked %.6f s (ATP 2.30024); DC2P crest %.1f kV (EMTP 678.5)%n", blocked, crest / 1.0e3);
         softly.assertThat(blocked).as("VSC3 blocked at, s: ATP's").isCloseTo(2.30024, within(2.0e-4));
-        softly.assertThat(crest / 1.0e3).as("DC2P's crest, kV: ATP's").isCloseTo(673.4, within(1.5));
+        softly.assertThat(crest / 1.0e3).as("DC2P's crest, kV: EMTP's").isCloseTo(678.5, within(1.5));
         for (String id : List.of("VSC1", "VSC2")) {
             softly.assertThat(out.firstTimeBelow(id + "_RUN", 0.5, 2.2)).as("%s blocked at, s: never, the breaker faster than its protection", id).isNaN();
             VoltageSourceConverter left = isolated.getVoltageSourceConverter(id);
@@ -402,11 +406,14 @@ class PscadProConvertersTest {
     }
 
     /**
-     * Example 4 meshed with MMC stations, protected, through a solid fault at DCL2's midpoint from 2.3 to 2.5 s, DCB and DCB3 cutting
+     * Example 4 meshed with MMC stations, protected at 2.3 pu - 2 pu before upstream's {@code 1f71cc38}, whose droop's power loop's
+     * proportional gain took VSC3's arms past it, as upstream's ATP test -, through a solid fault at DCL2's midpoint from 2.3 to 2.5 s, DCB and DCB3 cutting
      * DCL2 off at both its ends at 2.302 s and reclosing it at 2.6 s, run 4 s - no PSCAD run upstream; held to ATP's checks ({@code
      * AtpSolverIntegrationTest#aMeshedGridsFaultedLineIsCutOffAtBothEndsNoStationBlocked}), which ATP, Xyce and Kestrel share: no station
      * blocked; the DC voltages within 2% of nominal through the isolation; VSC3's DC current's crest between 6.5 and 8.5 pu; VSC3 still
-     * exporting through DCL3, a little less along its droop, VSC2 still drawing; every power back on before by 3 s, within 2e-4.
+     * exporting through DCL3, a little less along its droop - 0.3 to 0.395 pu -, VSC2 still drawing; every power back on before by 3 s,
+     * within 2e-4. Run 2026-12-03: no station blocked, VSC3's DC current's crest 7.44 pu, its power 0.392 pu through the isolation, VSC2's
+     * -0.782; every power back within 1.3e-5.
      */
     @Test
     void aMeshedGridsFaultedLineIsCutOffAtBothEnds(@TempDir Path tempDir) {
@@ -427,7 +434,7 @@ class PscadProConvertersTest {
         System.out.printf(Locale.ROOT, "mmc-meshed-line-cut: VSC3 DC current's crest %.3f pu; P3 %.4f, P2 %.4f through the isolation%n", crest,
                 out.mean("VSC3_P", 2.4, 2.5), out.mean("VSC2_P", 2.4, 2.5));
         softly.assertThat(crest).as("VSC3's DC current's crest, pu").isBetween(6.5, 8.5);
-        softly.assertThat(out.mean("VSC3_P", 2.4, 2.5)).as("VSC3's power through the isolation, pu").isBetween(0.3, 0.37);
+        softly.assertThat(out.mean("VSC3_P", 2.4, 2.5)).as("VSC3's power through the isolation, pu").isBetween(0.3, 0.395);
         softly.assertThat(out.mean("VSC2_P", 2.4, 2.5)).as("VSC2's power through the isolation, pu: still drawing").isBetween(-0.8, -0.73);
         softly.assertAll();
     }
@@ -680,7 +687,9 @@ class PscadProConvertersTest {
     /**
      * Example 4 all on the droop, VSC3's power reference ramped by 0.2 pu over 0.2 s from 2.5 s, run 3.5 s - upstream's {@code
      * AtpSolverIntegrationTest#aRampedPowerStepReachesTheSameEndWithoutRinging}, shifted 2 s: the stepped load flow's end, VSC3's power
-     * rising window after window along the ramp, then within 0.005 pu of its end, no ringing.
+     * rising window after window along the ramp, then within 0.008 pu of its end, closing on it from below, never past it by more than
+     * 5e-4 - 0.005 either side before upstream's {@code 1f71cc38}, the droop's power loop's proportional gain since, as upstream's ATP
+     * test. Run 2026-12-03: 6.96e-3 off its end at most.
      */
     @Test
     void aRampedPowerStepReachesTheSameEndWithoutRinging(@TempDir Path tempDir) {
@@ -697,11 +706,15 @@ class PscadProConvertersTest {
         }
         double end = out.mean("VSC3_P", runEnd - 0.2, runEnd);
         double ringing = 0.0;
+        double past = Double.NEGATIVE_INFINITY;
         for (double start = 2.7; start < runEnd - 1.0e-9; start += 0.02) {
-            ringing = Math.max(ringing, Math.abs(out.mean("VSC3_P", start, start + 0.02) - end));
+            double mean = out.mean("VSC3_P", start, start + 0.02);
+            ringing = Math.max(ringing, Math.abs(mean - end));
+            past = Math.max(past, mean - end);
         }
         System.out.printf(Locale.ROOT, "vsc-droop-ramp: VSC3 %.5f pu at the end, within %.2e of it from 2.7 s%n", end, ringing);
-        softly.assertThat(ringing).as("VSC3 power from 2.7 s, pu off its end: no ringing").isLessThan(0.005);
+        softly.assertThat(ringing).as("VSC3 power from 2.7 s, pu off its end: no ringing").isLessThan(0.008);
+        softly.assertThat(past).as("VSC3 power from 2.7 s, pu past its end: never past it").isLessThan(5.0e-4);
         softly.assertAll();
     }
 
