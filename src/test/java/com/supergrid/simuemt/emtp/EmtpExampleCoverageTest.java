@@ -169,6 +169,9 @@ class EmtpExampleCoverageTest {
             "vsc-symmetric-monopole-infinite-buses",
             "vsc-symmetric-monopole-mmc",
             "cigre-dcs2",
+            "cigre-dcs2-all-blackbox",
+            "cigre-dcs2-converter-blackbox",
+            "cigre-dcs2-full-blackbox",
             // The network-scale studies, upstream's since 401c921c
             "cigre-b4",
             "ieee14-dc",
@@ -196,6 +199,7 @@ class EmtpExampleCoverageTest {
             "vsc-monopole-infinite-buses-2",
             "vsc-monopole-infinite-buses-2-gfl",
             "vsc-monopole-infinite-buses-2-blackbox",
+            "vsc-monopole-infinite-buses-2-all-blackbox",
             "vsc-monopole-infinite-buses-3",
             "vsc-monopole-infinite-buses-3-blackbox",
             "vsc-monopole-infinite-buses-3-converter-blackbox",
@@ -331,7 +335,7 @@ class EmtpExampleCoverageTest {
             // the load flow leaves out: its converter bus 0.02 to 0.03 degree off behind a converter transformer, and vsc-monopole's and
             // vsc-monopole-2's machines, free of any governor, slowing down - their angles 0.04 degree off at 0.2 s, 0.18 at 0.8 s (runs
             // 2026-11-14). Their steady state within 0.01. CIGRE DCS2's VSC stations alike: 0.031 degree at its offshore buses (2026-11-15).
-            double lastDegrees = bergeron ? 0.2 : name.startsWith("vsc-") || "cigre-dcs2".equals(name) ? 0.05 : degrees;
+            double lastDegrees = bergeron ? 0.2 : name.startsWith("vsc-") || name.startsWith("cigre-dcs2") ? 0.05 : degrees;
             softly.assertThat(errors[3]).as("%s, %s's last period, degrees", name, bus.getId()).isCloseTo(0.0, within(lastDegrees));
         }
         System.out.printf(Locale.ROOT, "%s: buses within %.1e pu and %.1e degree%n", name, worstPu, worstDegrees);

@@ -338,7 +338,7 @@ final class EmtpGridFormingControls {
      * back within {@link SteadyStateCurrentLimit#BOUND_TRACKING_TIME_CONSTANT} when a bound moves past it; its output {@code <prefix>Y} the
      * state within its bounds, its effective rate {@code <prefix>E}.
      */
-    private static String limitedIntegrator(List<EmtpSynchronousMachines.Device> devices, String prefix, List<String> inputs, String rate, String low,
+    static String limitedIntegrator(List<EmtpSynchronousMachines.Device> devices, String prefix, List<String> inputs, String rate, String low,
                                             String high, double initialValue) {
         String state = prefix + "X";
         String output = prefix + "Y";

@@ -5,6 +5,7 @@
 package com.supergrid.simuemt.pscadpro;
 
 import com.powsybl.computation.local.LocalComputationManager;
+import com.powsybl.iidm.network.AcDcConverter;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.iidm.network.TopologyKind;
@@ -33,6 +34,7 @@ import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.extensions.hvdc.control.FaultRideThrough;
 import com.powsybl.simuemt.extensions.hvdc.control.GridFollowingControl;
 import com.powsybl.simuemt.extensions.hvdc.control.GridFormingControl;
+import com.powsybl.simuemt.extensions.hvdc.control.OuterLoops;
 import com.powsybl.simuemt.extensions.hvdc.control.SrfPll;
 import com.powsybl.simuemt.extensions.hvdc.control.VscControlModel;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusGeneratorModel;
@@ -64,7 +66,7 @@ import java.util.stream.Stream;
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
-final class PscadProCases {
+public final class PscadProCases {
 
     /** How a case is written: from rest, or as the template a restart is taken from. */
     enum Kind {
@@ -690,6 +692,28 @@ final class PscadProCases {
     private static Network bergeronLine() {
         Network network = ExampleNetworks.createTwoBusNetworkWithIdealInfiniteBusGenerator();
         network.getLine("L1_2").addExtension(BergeronLineModel.class, new BergeronLineModel(320.0, 3.3e-4));
+        return network;
+    }
+
+    /**
+     * {@code network} with its DC droop stations' power loops back on an integrator alone, as their extensions gave them until upstream's
+     * {@code 1f71cc38} ({@code VscControlTuning#droopActivePowerProportionalGain} since): the tuning a scenario was measured on, kept
+     * where that gain takes away what it runs for - {@code vsc-three-terminal-all-droop-mmc}'s stations, which no longer trip on their
+     * overvoltage once VSC2 is lost, held at 1.028 pu on their droops in EMTP and PSCAD Professional alike (2026-12-02).
+     */
+    public static Network withoutDroopProportionalGain(Network network) {
+        for (VoltageSourceConverter converter : network.getVoltageSourceConverters()) {
+            if (converter.getControlMode() != AcDcConverter.ControlMode.DC_DROOP
+                    || !(converter.getExtension(VscControlModel.class) instanceof GridFollowingControl control)) {
+                continue;
+            }
+            OuterLoops loops = control.getOuterLoops();
+            converter.addExtension(VscControlModel.class, new GridFollowingControl(control.getSequenceSeparation(), control.getSynchronization(),
+                    control.getCurrentControl(), control.getCurrentLimit(), new OuterLoops(0.0, loops.activePowerIntegralGain(),
+                    loops.dcVoltageProportionalGain(), loops.dcVoltageIntegralGain(), loops.reactivePowerProportionalGain(),
+                    loops.reactivePowerIntegralGain(), loops.acVoltageProportionalGain(), loops.acVoltageIntegralGain(), loops.acVoltageDroop()),
+                    control.getFaultRideThrough(), control.getMeasurement()));
+        }
         return network;
     }
 }

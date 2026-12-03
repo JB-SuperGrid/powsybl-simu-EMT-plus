@@ -193,8 +193,12 @@ final class EmtpVoltageSourceConverters {
         VoltageSourceConverter converter = network.getVoltageSourceConverter(blocking.converterId());
         if (converter == null) {
             reasons.add("converter '" + blocking.converterId() + "' is blocked, which the network has not");
-        } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
-            reasons.add("converter '" + converter.getId() + "' is blocked but its control is a black box, whose state is inside the binary");
+        } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter) && !EmtpBlackBoxes.readsBlocking(converter)
+                && events.stream().anyMatch(e -> e instanceof ConverterDeblocking d && d.converterId().equals(converter.getId()))) {
+            // Blocked and deblocked, a black box restarts its own state through its CONVERTER_BLOCKED input back to 0
+            // (EmtpBlackBoxes#converterControl); one that does not read it, never told it was blocked, upstream's backends refuse alike.
+            reasons.add("converter '" + converter.getId() + "' is deblocked but its control is a black box that does not read its blocking,"
+                    + " whose state is inside the binary");
         } else if (VoltageSourceConverterModels.of(converter) instanceof AveragedMmcModel && converter.getExtension(DcEarthingModel.class) != null
                 && !DcMidpointEarthing.valveWindingEarthed(converter)) {
             reasons.add("converter '" + converter.getId() + "' is blocked but it is an MMC earthed at its midpoint with its valve winding unearthed,"
@@ -413,6 +417,7 @@ final class EmtpVoltageSourceConverters {
             EmtpBlackBoxes.converterControl(devices, converter, id, initial, v, i, angle0, omega, settings.timeStepSeconds());
             emfsAndDcCurrent(devices, converter, initial, false, new Sequences(id + "_ID", id + "_IQ", null, null, null, null), cos2, sin2,
                     emfMagnitude, emfAngle, omega, settings);
+            terminalPower(devices, id, initial);
             return devices;
         }
         // A grid-forming control: its internal EMF's angle and magnitude, the current through its virtual admittance followed.
@@ -425,6 +430,7 @@ final class EmtpVoltageSourceConverters {
                 freeze(devices, id, List.of("_GXD", "_GXQ", "_UDI", "_UQI"), restarts);
                 freeze(devices, id, List.of("_GLHX", "_GLNX"), false);
             }
+            terminalPower(devices, id, initial);
             return devices;
         }
         GridFollowingControl control = GridFollowingControl.of(converter);
@@ -492,7 +498,7 @@ final class EmtpVoltageSourceConverters {
         String qError = id + "_IQE";
         double trackingGain = 1.0 / Math.max(tau, MIN_TRACKING_TIME_CONSTANT);
         if (initial.activePowerControl()) {
-            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain);
+            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain, settings.timeStepSeconds());
         } else {
             devices.add(function(id + "_IDE", dError, List.of(vdc), 0.0, number(initial.dcVoltage() / initial.dcNominalVoltage()) + "-u[1]"));
         }
@@ -516,7 +522,13 @@ final class EmtpVoltageSourceConverters {
         String qIntegral = id + "_IQI";
         String dRaw = id + "_IDR";
         String qRaw = id + "_IQR";
-        devices.add(function(id + "_IDR", dRaw, List.of(dError, dIntegral), initial.directCurrent(), "(" + number(dKp) + ")*u[1]+u[2]"));
+        if (ramp && dKp != 0.0) {
+            // The proportional gain off while the ride-through acts, as upstream's cb2067e3: the integral then follows the d axis's command,
+            // and the command answered the power's surge at the clearing, the reference following it down (activePowerError).
+            devices.add(function(id + "_IDR", dRaw, List.of(dError, dIntegral, w), initial.directCurrent(), "(1-u[3])*(" + number(dKp) + ")*u[1]+u[2]"));
+        } else {
+            devices.add(function(id + "_IDR", dRaw, List.of(dError, dIntegral), initial.directCurrent(), "(" + number(dKp) + ")*u[1]+u[2]"));
+        }
         devices.add(function(id + "_IQR", qRaw, List.of(qError, qIntegral, frtCurrent), initial.quadratureCurrent(), "(" + number(qKp) + ")*u[1]+u[2]+u[3]"));
         String dLimit = id + "_IDMAX";
         String qLimit = id + "_IQMAX";
@@ -584,7 +596,21 @@ final class EmtpVoltageSourceConverters {
         if (blockable) {
             freeze(devices, id, List.of("_IDI", "_IQI", "_PREF", "_UDI", "_UQI", "_UDNI", "_UQNI"), !Double.isNaN(deblockingSeconds) || restartsAutomatically(converter));
         }
+        terminalPower(devices, id, initial);
         return devices;
+    }
+
+    /**
+     * The power and reactive power drawn from the bus into the converter, per unit, instantaneous, recorded ({@code control:<id>_PN}, {@code
+     * control:<id>_QN}) - upstream's {@code 1f71cc38}, its ATP's {@code JPN}, {@code JQN}: the bus's voltages against the converter's currents,
+     * {@code vd id + vq iq} and {@code vq id - vd iq} in whichever frame its control parks them ({@code <id>_VD}, {@code _VQ}, {@code _ID},
+     * {@code _IQ}, unfiltered), read alike whatever controls the converter, a typed control or a black box, through any unbalance or block -
+     * a DDSRF's measurement reading the positive sequence alone.
+     */
+    private static void terminalPower(List<EmtpSynchronousMachines.Device> devices, String id, AveragedVscInitialState initial) {
+        List<String> dq = List.of(id + "_VD", id + "_VQ", id + "_ID", id + "_IQ");
+        measurement(devices, id + "_PN", dq, "u[1]*u[3]+u[2]*u[4]", 0.0, initial.activePower());
+        measurement(devices, id + "_QN", dq, "u[2]*u[3]-u[1]*u[4]", 0.0, initial.reactivePower());
     }
 
     /**
@@ -666,7 +692,7 @@ final class EmtpVoltageSourceConverters {
         }
         String floor = number(DC_VOLTAGE_FLOOR_PU * dcBaseVolts);
         devices.add(function(id + "_IDCF", dcCurrent, dcInputs, initial.dcCurrent() * 1.0e3, (whole
-                ? "u[1]*" + number(initial.baseApparentPower() * 1.0e6 / dcBaseVolts) + "+0*(u[2]-u[3])"
+                ? "(u[1]*" + number(initial.baseApparentPower() * 1.0e6 / dcBaseVolts) + "+0*(u[2]-u[3]))"
                 : "u[1]*" + number(initial.baseApparentPower() * 1.0e6) + "/(0.5*((u[2]-u[3])+" + floor + "+ABS((u[2]-u[3])-" + floor + ")))")
                 + running + chopper));
     }
@@ -1154,8 +1180,11 @@ final class EmtpVoltageSourceConverters {
     }
 
     /** The EMFs' instantaneous power, {@code <id>_PE}, from {@code <id>_ED}, {@code <id>_EQ} into {@code current}: with a sequence each, the
-     * power of {@code E = E+ e^j theta + E- e^-j theta} into {@code I} alike, each sequence's own and the twice-frequency ripple of each
-     * with the other, in the frame the EMF was computed in - in five functions, each header within EMTP's line. */
+     * whole EMF {@code E = E+ e^j theta + E- e^-j theta} read in the positive frame - {@code ed- cos 2theta + eq- sin 2theta} on d, {@code
+     * eq- cos 2theta - ed- sin 2theta} on q - into the converter's measured current itself, {@code <id>_ID}, {@code <id>_IQ}, as upstream's
+     * {@code 1f71cc38}: on a DDSRF's sequences of the current, which its filters hold back through a transient, the DC side's power was not
+     * the AC side's, and CIGRE DCS2's onshore stations' DC voltage control was damped by that error alone (upstream's real-solver
+     * observation, 2026-11-30). */
     private static String emfPower(List<EmtpSynchronousMachines.Device> devices, String id, AveragedVscInitialState initial, boolean dualSequence,
                                    Sequences current, String cos2, String sin2) {
         String emfPower = id + "_PE";
@@ -1168,63 +1197,65 @@ final class EmtpVoltageSourceConverters {
         }
         String edNegative = id + "_EDN";
         String eqNegative = id + "_EQN";
-        String cd = current.positiveD();
-        String cq = current.positiveQ();
-        // Each sequence's own on a function of its own: one of eight inputs ran past EMTP's 100 characters under five-character ids.
-        devices.add(function(id + "_PE1", id + "_PE1", List.of(ed, eq, cd, cq), power0, "u[1]*u[3]+u[2]*u[4]"));
-        devices.add(function(id + "_PE2", id + "_PE2", List.of(edNegative, eqNegative, current.negativeD(), current.negativeQ()), 0.0, "u[1]*u[3]+u[2]*u[4]"));
-        devices.add(function(id + "_PEP", id + "_PEP", List.of(ed, eq, current.negativeD(), current.negativeQ(), cos2, sin2), 0.0,
-                "(u[1]*u[3]+u[2]*u[4])*u[5]-(u[2]*u[3]-u[1]*u[4])*u[6]"));
-        devices.add(function(id + "_PEN", id + "_PEN", List.of(edNegative, eqNegative, cd, cq, cos2, sin2), 0.0,
-                "(u[1]*u[3]+u[2]*u[4])*u[5]+(u[2]*u[3]-u[1]*u[4])*u[6]"));
-        devices.add(function(emfPower, emfPower, List.of(id + "_PE1", id + "_PE2", id + "_PEP", id + "_PEN"), power0, "u[1]+u[2]+u[3]+u[4]"));
+        // Each axis of the whole EMF on a function of its own, each header within EMTP's line.
+        devices.add(function(id + "_PEX", id + "_PEX", List.of(ed, edNegative, eqNegative, cos2, sin2), initial.directEmf(), "u[1]+u[2]*u[4]+u[3]*u[5]"));
+        devices.add(function(id + "_PEY", id + "_PEY", List.of(eq, edNegative, eqNegative, cos2, sin2), initial.quadratureEmf(), "u[1]+u[3]*u[4]-u[2]*u[5]"));
+        devices.add(function(emfPower, emfPower, List.of(id + "_PEX", id + "_PEY", id + "_ID", id + "_IQ"), power0, "u[1]*u[3]+u[2]*u[4]"));
         return emfPower;
     }
 
     /**
-     * The active-power loop's error {@code <id>_IDE}: its reference less the power. The reference its setpoint, or with a recovery ramp a
-     * reference following the power the d axis's command delivers while the ride-through acts and back to the setpoint along the ramp;
-     * then, in {@code DC_DROOP}, less its {@link DcVoltageDroopLaw}'s reduction {@code sum g_s (clamp(Vdc, s) - clamp(Vdc0, s))} ({@code
-     * <id>_VR}, added back to the command the ramp's reference follows), within {@code [minP, maxP]}.
+     * The active-power loop's error {@code <id>_IDE}: its reference less the power. Its target {@code <id>_PTGT} the setpoint, in {@code
+     * DC_DROOP} less its {@link DcVoltageDroopLaw}'s reduction {@code sum g_s (clamp(Vdc, s) - clamp(Vdc0, s))} ({@code <id>_VR}), within
+     * {@code [minP, maxP]}; the reference that target, or with a recovery ramp a reference {@code <id>_PREF} following the power the d axis's
+     * command delivers while the ride-through acts, and the target once it stops: along the ramp while it recovers, at the measurement's
+     * own speed once it no longer does.
+     *
+     * <p>As upstream's {@code cb2067e3}: the ramp on the whole reference, the droop's share with it, and only while the reference recovers -
+     * a latch {@code <id>_RCVY} set by the ride-through or a block ({@code <id>_RUN} 0), cleared once the ramp no longer holds the reference
+     * back, {@code K |target - P*|} under its rate; a limited integrator within [0, 1] on {@code 2 / Dt}, set or cleared within the step, as
+     * ATP's s-block. Ramped beneath the droop, the reference fell as the droop's reduction went at the clearing; held to the ramp for good,
+     * the droop no longer held a DC section a station regulates alone (upstream's real-solver observations).
      */
     private static void activePowerError(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, AveragedVscInitialState initial,
-                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain) {
+                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain, double timeStepSeconds) {
         String id = sanitize(converter.getId());
         Optional<DcVoltageDroopLaw> law = DcVoltageDroopLaw.of(converter, initial);
-        String reduction = id + "_VR";
+        String target = id + "_PTGT";
         if (law.isPresent()) {
+            String reduction = id + "_VR";
             List<String> terms = new ArrayList<>();
             for (DcVoltageDroopLaw.Segment segment : law.get().segments()) {
                 terms.add("(" + number(segment.gain()) + ")*(" + clampBetween("u[1]", number(segment.minVoltage()), number(segment.maxVoltage())) + "-("
                         + number(segment.clamp(law.get().dcVoltage0())) + "))");
             }
             devices.add(function(reduction, reduction, List.of(vdc), 0.0, String.join("+", terms)));
+            devices.add(function(target, target, List.of(reduction), initial.activePower(), clampBetween(number(initial.activePower()) + "-u[1]",
+                    number(law.get().minPower()), number(law.get().maxPower()))));
+        } else {
+            devices.add(function(target, target, List.of(p), initial.activePower(), number(initial.activePower()) + "+0*u[1]"));
         }
-        String reference = number(initial.activePower());
-        List<String> inputs = new ArrayList<>(List.of(p));
-        if (frt.hasActivePowerRecoveryRamp()) {
-            String pref = id + "_PREF";
-            String prefRate = id + "_PREFR";
-            String commanded = "u[2]*u[3]" + (law.isPresent() ? "+u[5]" : "");
-            String tracking = "(" + number(trackingGain) + ")*(" + commanded + "-u[4])";
-            String toward = "(" + number(trackingGain) + ")*(" + number(initial.activePower()) + "-u[4])";
-            String rate = number(frt.activePowerRecoveryRate());
-            String limited = "0.5*((" + toward + "+" + rate + ")-ABS(" + toward + "-" + rate + "))";
-            String clamped = "0.5*((" + limited + "-" + rate + ")+ABS(" + limited + "+" + rate + "))";
-            List<String> rampInputs = new ArrayList<>(List.of(id + "_FRT", vac, id + "_IDLIM", pref));
-            if (law.isPresent()) {
-                rampInputs.add(reduction);
-            }
-            devices.add(function(prefRate, prefRate, rampInputs, 0.0, "u[1]*" + tracking + "+(1-u[1])*" + clamped));
-            devices.add(integrator(pref, pref, prefRate, 1.0, initial.activePower()));
-            inputs.add(pref);
-            reference = "u[2]";
+        if (!frt.hasActivePowerRecoveryRamp()) {
+            devices.add(function(id + "_IDE", id + "_IDE", List.of(p, target), 0.0, "u[2]-u[1]"));
+            return;
         }
-        if (law.isPresent()) {
-            inputs.add(reduction);
-            reference = clampBetween(reference + "-u[" + inputs.size() + "]", number(law.get().minPower()), number(law.get().maxPower()));
-        }
-        devices.add(function(id + "_IDE", id + "_IDE", inputs, 0.0, reference + "-u[1]"));
+        String pref = id + "_PREF";
+        String toward = id + "_PTOW";
+        String rate = number(frt.activePowerRecoveryRate());
+        devices.add(function(toward, toward, List.of(target, pref), 0.0, "(" + number(trackingGain) + ")*(u[1]-u[2])"));
+        // Recovering: set by the ride-through or a block, cleared once the ramp no longer holds the reference back.
+        boolean blockable = devices.stream().anyMatch(d -> d.lines().get(0).startsWith("_c_fu;" + id + "_RUN;"));
+        List<String> latchInputs = blockable ? List.of(id + "_FRT", toward, id + "_RUN") : List.of(id + "_FRT", toward);
+        String set = blockable ? "(u[1]+1-u[3])" : "u[1]";
+        String caught = step(rate + "-ABS(u[2])");
+        String recovering = EmtpGridFormingControls.limitedIntegrator(devices, id + "_RCV", latchInputs,
+                "(" + number(2.0 / timeStepSeconds) + ")*(" + set + "-(1-" + set + ")*" + caught + ")", "0", "1", 0.0);
+        // While the ride-through acts, the power its d axis's command delivers, the measured voltage times the command after its limit.
+        String prefRate = id + "_PREFR";
+        devices.add(function(prefRate, prefRate, List.of(id + "_FRT", vac, id + "_IDLIM", pref, toward, recovering), 0.0,
+                "u[1]*(" + number(trackingGain) + ")*(u[2]*u[3]-u[4])+(1-u[1])*(u[6]*" + clampExpression("u[5]", rate) + "+(1-u[6])*u[5])"));
+        devices.add(integrator(pref, pref, prefRate, 1.0, initial.activePower()));
+        devices.add(function(id + "_IDE", id + "_IDE", List.of(p, pref), 0.0, "u[2]-u[1]"));
     }
 
     /** {@code x} within {@code [low, high]}: {@code min(max(x, low), high)}. */

@@ -438,7 +438,8 @@ final class EmtpSynchronousMachines {
         }
         if (blackBoxGovernor && !BlackBoxModels.coversExcitation(generator)) {
             // A black box covering the excitation too gives its power with the field voltage (EmtpBlackBoxes#excitation).
-            devices.addAll(EmtpBlackBoxes.speedBlackBox(generator, name, initial, signal(name, ROTOR_SPEED), signal(name, MASS_POWER), null));
+            devices.addAll(EmtpBlackBoxes.speedBlackBox(generator, name, initial, signal(name, ROTOR_SPEED), signal(name, MASS_POWER), null, step,
+                    timeStepSeconds));
         }
         ExcitationSystemModel excitation = regulator(generator);
         boolean blackBox = BlackBoxModels.coversExcitation(generator);
@@ -469,7 +470,7 @@ final class EmtpSynchronousMachines {
             devices.addAll(pss1A(pss, name, deviation, stabilizerOutput));
         }
         if (blackBoxPss) {
-            devices.addAll(EmtpBlackBoxes.speedBlackBox(generator, name, initial, signal(name, ROTOR_SPEED), null, signal(name, "VS")));
+            devices.addAll(EmtpBlackBoxes.speedBlackBox(generator, name, initial, signal(name, ROTOR_SPEED), null, signal(name, "VS"), null, timeStepSeconds));
         }
         if (blackBox) {
             // Its black box, on the terminal voltage's magnitude, the PSS1A's output, if any, and the speed, for one covering the stabilizer or
@@ -477,17 +478,19 @@ final class EmtpSynchronousMachines {
             String vt = signal(name, "VT");
             devices.add(function(name + "_VT", vt, List.of(signal(name, "vd"), signal(name, "vq")), initial.terminalVoltage(), "SQRT(u[1]*u[1]+u[2]*u[2])"));
             devices.addAll(EmtpBlackBoxes.excitation(generator, name, initial, vt, pss != null ? signal(name, "VS") : null, signal(name, ROTOR_SPEED),
-                    fieldVoltageSignal(name), signal(name, MASS_POWER)));
+                    fieldVoltageSignal(name), signal(name, MASS_POWER), voltageStep, step, timeStepSeconds));
             return devices;
         }
         if (excitation instanceof St1AModel st1a) {
             devices.addAll(st1a(st1a, name, initial, stabilized));
             return devices;
         }
+        // The run's step on the voltage reference, a DC1A's or a simplified AVR's: a term of its error.
+        String voltageStepped = voltageStep == null ? ""
+                : "+" + number(voltageStep.deltaPu()) + "*" + EmtpVoltageSourceConverters.step("t-(" + number(NumericalAids.switchingInstant(voltageStep.timeSeconds(),
+                timeStepSeconds)) + ")");
         if (excitation instanceof Dc1AModel dc1a) {
-            devices.addAll(dc1a(dc1a, generator, name, initial, stabilized, voltageStep == null ? ""
-                    : "+" + number(voltageStep.deltaPu()) + "*" + EmtpVoltageSourceConverters.step("t-(" + number(NumericalAids.switchingInstant(voltageStep.timeSeconds(),
-                    timeStepSeconds)) + ")")));
+            devices.addAll(dc1a(dc1a, generator, name, initial, stabilized, voltageStepped));
             return devices;
         }
         if (excitation instanceof Ac1AModel ac1a) {
@@ -526,7 +529,7 @@ final class EmtpSynchronousMachines {
                 new Device("_c_fu", List.of("_c_fu;" + name + "_VERR;" + (!stabilized ? "3;3;" : "4;4;") + error + "," + signal(name, "vd") + ","
                         + signal(name, "vq") + "," + (!stabilized ? "" : signal(name, "VS") + ","),
                         number(efd / ka) + ",S1,",
-                        number(initial.terminalVoltage() + efd / ka) + (!stabilized ? "" : "+u[3]") + "-SQRT(u[1]*u[1]+u[2]*u[2])"))));
+                        number(initial.terminalVoltage() + efd / ka) + (!stabilized ? "" : "+u[3]") + "-SQRT(u[1]*u[1]+u[2]*u[2])" + voltageStepped))));
         return devices;
     }
 

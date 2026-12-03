@@ -8,13 +8,19 @@ import com.powsybl.commons.PowsyblException;
 import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Generator;
 import com.powsybl.iidm.network.Network;
+import com.powsybl.iidm.network.VoltageSourceConverter;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxModel;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
+import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
+import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.event.SwitchOperation;
+import com.powsybl.simuemt.extensions.event.VoltageReferenceStep;
 import com.powsybl.simuemt.extensions.machine.SubtransientMachineModel;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
@@ -66,10 +72,11 @@ class EmtpBlackBoxTest {
         List<String> lines = Files.readAllLines(netlist, StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("simple_avr_win32.dll")).as("the DLL copied beside the netlist").exists();
-        int device = lines.indexOf("_cm_dll;GEN_BBX;3;3;GEN_Vf,GEN_VT,GEN_BBX_Vs,");
+        // Its voltage reference's deviation 0, nothing stepping it (upstream's 71a4d92a).
+        int device = lines.indexOf("_cm_dll;GEN_BBX;4;4;GEN_Vf,GEN_VT,GEN_BBX_Vs,GEN_BBX_DVref,");
         assertThat(device).as("the DLL's device").isNotNegative();
-        assertThat(lines).contains("_c_cst;GEN_BBX_Vs;1;1;GEN_BBX_Vs,", "_c_fu;GEN_VT;3;3;GEN_VT,GEN_vd,GEN_vq,");
-        assertThat(lines.subList(device + 1, device + 4)).containsExactly("1,2,3,S0,", "wrapper_1_1_0_0_x86.dll,", "0");
+        assertThat(lines).contains("_c_cst;GEN_BBX_Vs;1;1;GEN_BBX_Vs,", "_c_cst;GEN_BBX_DVref;1;1;GEN_BBX_DVref,", "_c_fu;GEN_VT;3;3;GEN_VT,GEN_vd,GEN_vq,");
+        assertThat(lines.subList(device + 1, device + 4)).containsExactly("1,3,3,S0,", "wrapper_1_1_0_0_x86.dll,", "0");
         List<String> data = lines.subList(device + 4, lines.size());
         String project = tempDir.toAbsolutePath().resolve("two_bus_pj") + "\\";
         String dll = tempDir.toAbsolutePath().resolve("simple_avr_win32.dll").toString();
@@ -77,17 +84,17 @@ class EmtpBlackBoxTest {
         List<String> rest = data.subList(1 + Integer.parseInt(data.get(0)), data.size());
         assertThat(String.join("", rest.subList(1, 1 + Integer.parseInt(rest.get(0))))).isEqualTo(dll);
         List<String> options = rest.subList(1 + Integer.parseInt(rest.get(0)), rest.size());
-        // Ten options, nine of snapshot and autoinitialisation, two inputs not accumulated, no initial-output pins, Efd0, then the seven
+        // Ten options, nine of snapshot and autoinitialisation, three inputs not accumulated, no initial-output pins, Efd0, then the seven
         // parameters and their seven "variable" flags.
         assertThat(options.subList(0, 19)).containsExactly("1", "0", "1", "1", "1", "1", "1", "0", "0", "1", "0", "1.0", "1", ".", "0", "0", "1", "1", ".");
-        assertThat(options.subList(19, 22)).containsExactly("0", "0", "0");
-        double efd0 = Double.parseDouble(options.get(22));
+        assertThat(options.subList(19, 23)).containsExactly("0", "0", "0", "0");
+        double efd0 = Double.parseDouble(options.get(23));
         assertThat(efd0).isCloseTo(initial.efd(), within(1e-12));
-        assertThat(options.subList(23, 28).stream().map(Double::parseDouble).toList()).containsExactly(200.0, 0.02, -5.0, 5.0, 0.02);
-        assertThat(Double.parseDouble(options.get(28))).isCloseTo(initial.terminalVoltage(), within(1e-12));
-        assertThat(Double.parseDouble(options.get(29))).isEqualTo(efd0);
-        assertThat(options.subList(30, 37)).containsOnly("0");
-        assertThat(options).as("the device's data, to its last line").hasSize(37);
+        assertThat(options.subList(24, 29).stream().map(Double::parseDouble).toList()).containsExactly(200.0, 0.02, -5.0, 5.0, 0.02);
+        assertThat(Double.parseDouble(options.get(29))).isCloseTo(initial.terminalVoltage(), within(1e-12));
+        assertThat(Double.parseDouble(options.get(30))).isEqualTo(efd0);
+        assertThat(options.subList(31, 38)).containsOnly("0");
+        assertThat(options).as("the device's data, to its last line").hasSize(38);
     }
 
     @Test
@@ -98,8 +105,34 @@ class EmtpBlackBoxTest {
         assertThat(lines.get(0)).isEqualTo("2");
         assertThat(lines.get(1)).hasSize(100);
         assertThat(lines.get(1) + lines.get(2)).isEqualTo(path);
+        // A line starting with an '_', which EMTP would read as a device's first line, refused - readablePath spells it so that none does.
+        assertThat(EmtpBlackBoxes.readable("C:\\" + "a".repeat(97) + "_x.dll")).isFalse();
         assertThatThrownBy(() -> EmtpBlackBoxes.path("C:\\" + "a".repeat(97) + "_x.dll")).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("starting with '_'");
+        assertThat(EmtpBlackBoxes.readablePath("C:\\" + "a".repeat(97) + "_x.dll")).isEqualTo("C:\\.\\" + "a".repeat(97) + "_x.dll");
+    }
+
+    /** A DLL whose path's 100th character would be an '_' - a line of it starting with it, which EMTP would read as a device's first -:
+     * given as {@code C:\\.\\...} ({@link EmtpBlackBoxes#readablePath}), the run the same as from a directory putting no '_' there. EMTP
+     * pads a line shorter than 100 characters with a space: cut a character short of the '_', it looked for {@code gf m_vsc_win32.dll}. */
+    @Test
+    @Tag("emtp")
+    void runsADllWhosePathIsCutShortOfAnUnderscore() throws IOException {
+        String prefix = Path.of("target", "emtp").toAbsolutePath() + "\\";
+        // The DLL's name's first '_', gfm_vsc_win32.dll's fourth character, at index 100.
+        int length = 100 - 3 - prefix.length() - 1;
+        org.junit.jupiter.api.Assumptions.assumeTrue(length > 4, "the project's path is too long to put the '_' at 100");
+        Path cut = Path.of("target", "emtp", "cut-" + "x".repeat(length - 4));
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 0.2, FREQUENCY);
+        Path netlist = EmtpNetlistWriter.write(islandBench("-full-blackbox"), cut, settings);
+        assertThat(netlist.resolveSibling("gfm_vsc_win32.dll").toAbsolutePath().toString().charAt(100)).isEqualTo('_');
+        assertThat(Files.readString(netlist, StandardCharsets.ISO_8859_1)).as("the paths spelt from the root on").contains(":\\.\\");
+        EmtpOutput shortened = EmtpRunner.run(netlist, EmtpSettings.defaults()).output();
+        EmtpOutput whole = EmtpRunner.run(EmtpNetlistWriter.write(islandBench("-full-blackbox"), Path.of("target", "emtp", "uncut"), settings),
+                EmtpSettings.defaults()).output();
+        for (String signal : List.of("control:VSC2_P", "control:VSC2_Q")) {
+            assertThat(shortened.mean(signal, 0.18, 0.2)).as(signal).isCloseTo(whole.mean(signal, 0.18, 0.2), within(1e-9));
+        }
     }
 
     /** A black-box machine beside typed regulators, taken as upstream's Kestrel takes them, from its field-port DLL's win32 build; a DLL
@@ -156,37 +189,57 @@ class EmtpBlackBoxTest {
         return network;
     }
 
-    /** The converter's DLL device: its three modulation indices out, the bus's phase voltages, its phase currents and its DC voltage in. */
+    /** The converter's DLL device: its three modulation indices out, the bus's phase voltages, its phase currents, its DC voltage, whether it
+     * is blocked and its power reference in - never blocked here, a constant 0, and the load flow's power (upstream's {@code 1f71cc38}). */
     @Test
     void writesTheConverterControlsDllDevice(@TempDir Path tempDir) throws IOException {
         List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(vscBench("blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("gfl_vsc_win32.dll")).as("the DLL copied beside the netlist").exists();
-        int device = lines.indexOf("_cm_dll;VSC1_BBX;10;10;VSC1Ma,VSC1Mb,VSC1Mc,VSC1Va,VSC1Vb,VSC1Vc,VSC1Ia,VSC1Ib,VSC1Ic,VSC1Vdc,");
+        List<String> header = EmtpBlackBoxes.header("_cm_dll;VSC1_BBX;12;12;", List.of("VSC1Ma", "VSC1Mb", "VSC1Mc", "VSC1Va", "VSC1Vb", "VSC1Vc",
+                "VSC1Ia", "VSC1Ib", "VSC1Ic", "VSC1Vdc", "VSC1Blocked", "VSC1Pref"));
+        int device = lines.indexOf(header.get(0));
         assertThat(device).as("the DLL's device").isNotNegative();
-        assertThat(lines.subList(device + 1, device + 3)).containsExactly("3,7,3,S0,", "wrapper_1_1_0_0_x86.dll,");
+        assertThat(lines.subList(device + 1, device + header.size() + 2)).containsExactlyElementsOf(java.util.stream.Stream.concat(
+                header.stream().skip(1), java.util.stream.Stream.of("3,9,3,S0,", "wrapper_1_1_0_0_x86.dll,")).toList());
+        assertThat(lines).as("its power reference the load flow's").anyMatch(line -> line.startsWith("_c_cst;VSC1Pref;1;1;VSC1Pref,"));
         // A device's pins past EMTP's 100 characters go on after a pin's comma.
         assertThat(EmtpBlackBoxes.header("_cm_dll;VSC12_BBX;10;10;", List.of("VSC12Ma", "VSC12Mb", "VSC12Mc", "VSC12Va", "VSC12Vb", "VSC12Vc",
                 "VSC12Ia", "VSC12Ib", "VSC12Ic", "VSC12Vdc"))).containsExactly(
                 "_cm_dll;VSC12_BBX;10;10;VSC12Ma,VSC12Mb,VSC12Mc,VSC12Va,VSC12Vb,VSC12Vc,VSC12Ia,VSC12Ib,VSC12Ic,", "VSC12Vdc,");
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(vscBench("blackbox"), tempDir, SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3))))
-                .isInstanceOf(PowsyblException.class).hasMessageContaining("its control is a black box");
+        // Blocked, it is told so; deblocked, through that input back to 0 (upstream's 3837a194) - refused to a black box that does not read
+        // it, never told it was blocked.
+        EmtpNetlistWriter.write(vscBench("blackbox"), tempDir.resolve("blocked"), SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3)));
+        List<EmtEvent> deblocking = List.of(new ConverterBlocking("VSC1", 0.3), new ConverterDeblocking("VSC1", 0.4));
+        List<String> deblocked = Files.readAllLines(EmtpNetlistWriter.write(vscBench("blackbox"), tempDir.resolve("deblocked"), SETTINGS, deblocking),
+                StandardCharsets.ISO_8859_1);
+        assertThat(deblocked).as("the deblocked flag").anyMatch(line -> line.startsWith("_c_fu;VSC1_DEB;"));
+        Network unaware = vscBench("blackbox");
+        VoltageSourceConverter converter = unaware.getVoltageSourceConverter("VSC1");
+        BlackBoxModel<VoltageSourceConverter> model = BlackBoxModels.of(converter);
+        converter.addExtension(BlackBoxModel.class, new BlackBoxModel<>(model.getScope(), model.getElectricalInterface(), model.getSampleTime(),
+                model.getArtifacts(), model.getParameters(), model.getInitialValues(),
+                model.getInputs().stream().filter(input -> input.quantity() != BlackBoxQuantity.CONVERTER_BLOCKED).toList(), model.getOutputs()));
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(unaware, tempDir.resolve("unaware"), SETTINGS, deblocking))
+                .isInstanceOf(PowsyblException.class).hasMessageContaining("a black box that does not read its blocking");
     }
 
     /** A whole converter's DLL device: its three EMFs per unit and its DC current out - the EMFs taken as they are, the DC current on its
-     * rating over the DC voltage base in place of the EMFs' power over the DC voltage -, the same inputs as a control's. */
+     * rating over the DC voltage base in place of the EMFs' power over the DC voltage -, the same inputs as a control's, whether it is
+     * blocked among them. */
     @Test
     void writesTheWholeConvertersDllDevice(@TempDir Path tempDir) throws IOException {
         List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(gridFormingBench("-converter-blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("gfm_converter_win32.dll")).as("the DLL copied beside the netlist").exists();
-        int device = lines.indexOf("_cm_dll;VSC2_BBX;11;11;VSC2Ma,VSC2Mb,VSC2Mc,VSC2Idc,VSC2Va,VSC2Vb,VSC2Vc,VSC2Ia,VSC2Ib,VSC2Ic,");
+        int device = lines.indexOf("_cm_dll;VSC2_BBX;12;12;VSC2Ma,VSC2Mb,VSC2Mc,VSC2Idc,VSC2Va,VSC2Vb,VSC2Vc,VSC2Ia,VSC2Ib,VSC2Ic,");
         assertThat(device).as("the DLL's device").isNotNegative();
-        assertThat(lines.subList(device + 1, device + 3)).containsExactly("VSC2Vdc,", "4,7,3,S0,");
+        // Never blocked here: told so by a constant 0.
+        assertThat(lines.subList(device + 1, device + 3)).containsExactly("VSC2Vdc,VSC2Blocked,", "4,8,3,S0,");
         int emf = lines.indexOf("_c_fu;VSC2Ea;3;3;VSC2Ea,VSC2Ma,VSC2Vdc,");
         assertThat(lines.get(emf + 2)).isEqualTo("u[1]+0*u[2]");
         int dcCurrent = lines.indexOf("_c_fu;VSC2_IDCF;4;4;VSC2_IDCS,VSC2Idc,VSC2_VDP,VSC2_VDR,");
-        assertThat(lines.get(dcCurrent + 2)).isEqualTo("u[1]*500.0000000000000+0*(u[2]-u[3])");
+        assertThat(lines.get(dcCurrent + 2)).isEqualTo("(u[1]*500.0000000000000+0*(u[2]-u[3]))");
     }
 
     /**
@@ -312,9 +365,9 @@ class EmtpBlackBoxTest {
         Network governed = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxGovernor());
         List<String> governor = Files.readAllLines(EmtpNetlistWriter.write(governed, tempDir.resolve("governor"), SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("governor").resolve("tgov1_win32.dll")).exists();
-        int device = governor.indexOf("_cm_dll;GEN_BBX;2;2;GEN_BBPM,GEN_Omega_1,");
+        int device = governor.indexOf("_cm_dll;GEN_BBX;3;3;GEN_BBPM,GEN_Omega_1,GEN_BBX_DPref,");
         assertThat(device).as("the governor's device").isNotNegative();
-        assertThat(governor.get(device + 1)).isEqualTo("1,1,3,S0,");
+        assertThat(governor.get(device + 1)).isEqualTo("1,2,3,S0,");
         assertThat(governor).contains("_c_fu;GEN_PM;2;2;GEN_Pm_1,GEN_BBPM,").anyMatch(line -> line.startsWith("_SM;GENa;") && line.contains("GEN_Pm_1,GEN_Vf,"));
         double pm0 = MachineInitialState.subtransient(governed.getGenerator("GEN"), (SubtransientMachineModel) governed.getGenerator("GEN")
                 .getExtension(com.powsybl.simuemt.extensions.GeneratorModel.class), 0.0).mechanicalPower();
@@ -323,11 +376,11 @@ class EmtpBlackBoxTest {
         List<String> data = governor.subList(device + 4, governor.size());
         List<String> rest = data.subList(1 + Integer.parseInt(data.get(0)), data.size());
         List<String> options = rest.subList(1 + Integer.parseInt(rest.get(0)), rest.size());
-        assertThat(options.subList(19, 21)).containsExactly("0", "0");
-        assertThat(Double.parseDouble(options.get(21))).isCloseTo(pm0, within(1e-12));
-        assertThat(options.subList(22, 30).stream().map(Double::parseDouble).toList()).containsExactly(0.05, 0.5, 0.0, 1.1, 2.0, 10.0, 0.0, 0.02);
-        assertThat(Double.parseDouble(options.get(30))).isCloseTo(pm0, within(1e-12));
-        assertThat(options.subList(31, 40)).containsOnly("0");
+        assertThat(options.subList(19, 22)).containsExactly("0", "0", "0");
+        assertThat(Double.parseDouble(options.get(22))).isCloseTo(pm0, within(1e-12));
+        assertThat(options.subList(23, 31).stream().map(Double::parseDouble).toList()).containsExactly(0.05, 0.5, 0.0, 1.1, 2.0, 10.0, 0.0, 0.02);
+        assertThat(Double.parseDouble(options.get(31))).isCloseTo(pm0, within(1e-12));
+        assertThat(options.subList(32, 41)).containsOnly("0");
 
         List<String> pss = Files.readAllLines(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxPss()),
                 tempDir.resolve("pss"), SETTINGS), StandardCharsets.ISO_8859_1);
@@ -338,9 +391,9 @@ class EmtpBlackBoxTest {
         List<String> avrPss = Files.readAllLines(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndPss()),
                 tempDir.resolve("avr-pss"), SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr-pss").resolve("avr_pss1a_win32.dll")).exists();
-        int avr = avrPss.indexOf("_cm_dll;GEN_BBX;4;4;GEN_Vf,GEN_VS,GEN_VT,GEN_Omega_1,");
+        int avr = avrPss.indexOf("_cm_dll;GEN_BBX;5;5;GEN_Vf,GEN_VS,GEN_VT,GEN_Omega_1,GEN_BBX_DVref,");
         assertThat(avr).as("the excitation's device").isNotNegative();
-        assertThat(avrPss.get(avr + 1)).isEqualTo("2,2,3,S0,");
+        assertThat(avrPss.get(avr + 1)).isEqualTo("2,3,3,S0,");
         assertThat(avrPss).contains("_c_fu;GEN_P1VS;2;2;GEN_P1VS,GEN_VS,").anyMatch(line -> line.startsWith("_SM;GENa;") && line.contains("GEN_Omega_1,"));
     }
 
@@ -354,9 +407,9 @@ class EmtpBlackBoxTest {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndGovernor());
         List<String> netlist = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr_tgov1_win32.dll")).exists();
-        int device = netlist.indexOf("_cm_dll;GEN_BBX;5;5;GEN_Vf,GEN_BBPM,GEN_VT,GEN_BBX_Vs,GEN_Omega_1,");
+        int device = netlist.indexOf("_cm_dll;GEN_BBX;7;7;GEN_Vf,GEN_BBPM,GEN_VT,GEN_BBX_Vs,GEN_Omega_1,GEN_BBX_DVref,GEN_BBX_DPref,");
         assertThat(device).as("the black box's device").isNotNegative();
-        assertThat(netlist.get(device + 1)).isEqualTo("2,3,3,S0,");
+        assertThat(netlist.get(device + 1)).isEqualTo("2,5,3,S0,");
         assertThat(netlist.stream().filter(line -> line.startsWith("_cm_dll;"))).hasSize(1);
         assertThat(netlist).contains("_c_fu;GEN_PM;2;2;GEN_Pm_1,GEN_BBPM,", "_c_fu;GEN_EFD;2;2;GEN_EFD,GEN_Vf,")
                 .anyMatch(line -> line.startsWith("_SM;GENa;") && line.contains("GEN_Pm_1,GEN_Vf,"));
@@ -367,15 +420,15 @@ class EmtpBlackBoxTest {
         List<String> data = netlist.subList(device + 4, netlist.size());
         List<String> rest = data.subList(1 + Integer.parseInt(data.get(0)), data.size());
         List<String> options = rest.subList(1 + Integer.parseInt(rest.get(0)), rest.size());
-        assertThat(options.subList(19, 23)).containsOnly("0");
-        assertThat(Double.parseDouble(options.get(23))).isCloseTo(initial.efd(), within(1e-12));
-        assertThat(Double.parseDouble(options.get(24))).isCloseTo(initial.mechanicalPower(), within(1e-12));
-        assertThat(options.subList(25, 37).stream().map(Double::parseDouble).toList())
+        assertThat(options.subList(19, 25)).containsOnly("0");
+        assertThat(Double.parseDouble(options.get(25))).isCloseTo(initial.efd(), within(1e-12));
+        assertThat(Double.parseDouble(options.get(26))).isCloseTo(initial.mechanicalPower(), within(1e-12));
+        assertThat(options.subList(27, 39).stream().map(Double::parseDouble).toList())
                 .containsExactly(200.0, 0.02, -5.0, 5.0, 0.05, 0.5, 0.0, 1.1, 2.0, 10.0, 0.0, 0.02);
-        assertThat(Double.parseDouble(options.get(37))).isCloseTo(initial.terminalVoltage(), within(1e-12));
-        assertThat(Double.parseDouble(options.get(38))).isCloseTo(initial.efd(), within(1e-12));
-        assertThat(Double.parseDouble(options.get(39))).isCloseTo(initial.mechanicalPower(), within(1e-12));
-        assertThat(options.subList(40, 55)).containsOnly("0");
+        assertThat(Double.parseDouble(options.get(39))).isCloseTo(initial.terminalVoltage(), within(1e-12));
+        assertThat(Double.parseDouble(options.get(40))).isCloseTo(initial.efd(), within(1e-12));
+        assertThat(Double.parseDouble(options.get(41))).isCloseTo(initial.mechanicalPower(), within(1e-12));
+        assertThat(options.subList(42, 57)).containsOnly("0");
     }
 
     /**
@@ -466,6 +519,57 @@ class EmtpBlackBoxTest {
     }
 
     /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxAvrWithItsGovernorTakesTheReferenceStepsAsItsWhiteModels} ({@code
+     * 71a4d92a}) in EMTP, through the fault in place of the load rejection: {@code avr_tgov1_win32.dll} and the white simplified AVR and
+     * TGOV1, the voltage reference up 0.02 pu at 2.5 s and the power reference up 0.05 pu at 3 s, run 5 s - the black box's steps on its
+     * deviation inputs, the white models' on their references. Held as the fault alone ({@link
+     * #theReferenceBlackBoxAvrWithTheGovernorRunsAsItsWhiteModels}); the steps taken: the bus voltage some x1.02 just before the power
+     * step against the unstepped run, the speed up past the voltage step's alone at the end.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxAvrWithItsGovernorTakesTheReferenceStepsAsItsWhiteModels() {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 5.0, FREQUENCY);
+        List<EmtEvent> steps = List.of(FAULT, new VoltageReferenceStep("GEN", 2.5, 0.02), new PowerReferenceStep("GEN", 3.0, 0.05));
+        EmtpOutput blackBox = runTwoBus(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndGovernor(), "black-box-avr-governor-steps", settings, steps);
+        EmtpOutput white = runTwoBus(ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1(), "black-box-avr-governor-steps-white", settings, steps);
+        EmtpOutput unstepped = runTwoBus(ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1(), "black-box-avr-governor-unstepped", settings, List.of(FAULT));
+        EmtpOutput voltageOnly = runTwoBus(ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1(), "black-box-avr-governor-voltage-step", settings,
+                steps.subList(0, 2));
+        String b1 = EmtpNetlistWriter.voltageScope("B1", 'A');
+        double voltage = blackBox.fundamentalPhasor(b1, FREQUENCY, 2.90, 2.98).magnitude() / unstepped.fundamentalPhasor(b1, FREQUENCY, 2.90, 2.98).magnitude();
+        double speed = blackBox.mean("control:GEN_DW", 4.90, 4.98) - voltageOnly.mean("control:GEN_DW", 4.90, 4.98);
+        System.out.printf(Locale.ROOT, "avr-governor steps: voltage x %.6f at 2.9 s, speed %+.6f pu at 4.9 s%n", voltage, speed);
+        SoftAssertions softly = new SoftAssertions();
+        softly.assertThat(voltage).as("bus voltage, stepped over unstepped").isCloseTo(1.02, within(0.005));
+        softly.assertThat(speed).as("speed, stepped less the voltage step's alone").isGreaterThan(2e-4);
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.45, 0.47}, {2.40, 2.42}, {2.56, 2.58}, {2.96, 2.98}, {3.06, 3.08}, {4.90, 4.98}}) {
+            double pm = white.mean("control:GEN_PM", window[0], window[1]);
+            double dw = white.mean("control:GEN_DW", window[0], window[1]);
+            double actualPm = blackBox.mean("control:GEN_PM", window[0], window[1]);
+            double actualDw = blackBox.mean("control:GEN_DW", window[0], window[1]);
+            System.out.printf(Locale.ROOT, "avr-governor steps %.2f-%.2f s: white Pm %.6f Dw %+.3e, black box %+.2e %+.2e%n", window[0], window[1], pm, dw,
+                    actualPm - pm, actualDw - dw);
+            softly.assertThat(actualPm).as("Pm, %s-%s s", window[0], window[1]).isCloseTo(pm, within(2e-6));
+            softly.assertThat(actualDw).as("Dw, %s-%s s", window[0], window[1]).isCloseTo(dw, within(2.5e-7));
+            for (String bus : List.of("B1", "B2")) {
+                String scope = EmtpNetlistWriter.voltageScope(bus, 'A');
+                double expected = white.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = blackBox.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "avr-governor steps %sA %.2f-%.2f s: black box %+.2e off white%n", bus, window[0], window[1],
+                        actual / expected - 1.0);
+                softly.assertThat(actual).as("%sA, %s-%s s", bus, window[0], window[1]).isCloseTo(expected, within(1e-5 * expected));
+            }
+        }
+        softly.assertAll();
+    }
+
+    private static EmtpOutput runTwoBus(Network network, String name, EmtpSimulationSettings settings, List<EmtEvent> events) {
+        return EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(network), Path.of("target", "emtp", name), settings, events),
+                EmtpSettings.defaults()).output();
+    }
+
+    /**
      * Upstream's {@code KestrelBlackBoxSolverTest} on the excitation with the turbine-governor inside it, in EMTP through a fault - EMTP
      * steps no load -: the islanded machine's simplified AVR and TGOV1 as this backend writes them and as {@code avr_tgov1_win32.dll}, phase
      * A of B2 faulted from 0.3 to 0.4 s, run 3 s; the power, the speed and the bus voltages held as the governor alone's, the bus voltages
@@ -513,9 +617,9 @@ class EmtpBlackBoxTest {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor());
         List<String> netlist = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr_pss1a_tgov1_win32.dll")).exists();
-        int device = netlist.indexOf("_cm_dll;GEN_BBX;5;5;GEN_Vf,GEN_BBPM,GEN_VS,GEN_VT,GEN_Omega_1,");
+        int device = netlist.indexOf("_cm_dll;GEN_BBX;7;7;GEN_Vf,GEN_BBPM,GEN_VS,GEN_VT,GEN_Omega_1,GEN_BBX_DVref,GEN_BBX_DPref,");
         assertThat(device).as("the black box's device").isNotNegative();
-        assertThat(netlist.get(device + 1)).isEqualTo("3,2,3,S0,");
+        assertThat(netlist.get(device + 1)).isEqualTo("3,4,3,S0,");
         assertThat(netlist.stream().filter(line -> line.startsWith("_cm_dll;"))).hasSize(1);
         assertThat(netlist).contains("_c_fu;GEN_PM;2;2;GEN_Pm_1,GEN_BBPM,", "_c_fu;GEN_EFD;2;2;GEN_EFD,GEN_Vf,", "_c_fu;GEN_P1VS;2;2;GEN_P1VS,GEN_VS,")
                 .anyMatch(line -> line.startsWith("_SM;GENa;") && line.contains("GEN_Pm_1,GEN_Vf,"));
@@ -717,6 +821,88 @@ class EmtpBlackBoxTest {
             }
         }
         System.out.printf(Locale.ROOT, "%s: |B2A| %.2e at worst, means %.2e, through the reclosing %.2e%n", name, worstVoltage, worstMean, worstReclosing);
+        softly.assertAll();
+    }
+
+    /** VSC2 of example 3 blocked by its order at 0.3 s, deblocked at 0.5 s. */
+    private static final List<EmtEvent> DEBLOCKING_VSC2 = List.of(new ConverterBlocking("VSC2", 0.3), new ConverterDeblocking("VSC2", 0.5));
+    /** VSC1 of example 2 - its power station - blocked by its order at 0.3 s, deblocked at 0.5 s. */
+    private static final List<EmtEvent> DEBLOCKING_VSC1 = List.of(new ConverterBlocking("VSC1", 0.3), new ConverterDeblocking("VSC1", 0.5));
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxWholeGridFormingControlRestartsAsItsWhiteModel} ({@code 3837a194}) in EMTP:
+     * example 3's VSC2 as {@code gfm_vsc_win32.dll} with its whole grid-forming control blocked at 0.3 s, deblocked at 0.5 s - told so
+     * through its {@code CONVERTER_BLOCKED} input, pre-synchronised while blocked, its currents and inner loop restarted from zero -
+     * against that control as the flat files give it.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxWholeGridFormingControlRestartsAsItsWhiteModel() {
+        compareDeblocked("black-box-gfm-full-deblocked", gridFormingBench("-full-blackbox"), gridFormingBench(""), DEBLOCKING_VSC2,
+                List.of(new String[] {"B1", "A"}, new String[] {"B2", "A"}, new String[] {"B2", "B"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
+    /** The same, VSC2 whole as {@code gfm_converter_win32.dll}. */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxGridFormingConverterRestartsAsItsWhiteModel() {
+        compareDeblocked("black-box-gfm-converter-deblocked", gridFormingBench("-converter-blackbox"), gridFormingBench(""), DEBLOCKING_VSC2,
+                List.of(new String[] {"B1", "A"}, new String[] {"B2", "A"}, new String[] {"B2", "B"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxWholeConverterControlRestartsAsItsWhiteModel} ({@code 3837a194}) in EMTP:
+     * example 2's converters as {@code gfl_vsc_win32.dll} 2.2, their whole grid-following control, VSC1 blocked at 0.3 s, deblocked at
+     * 0.5 s - restarted from zero, its power ramped back from 0 at its recovery ramp's 2 pu/s - against that control as the flat files give
+     * it.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxWholeConverterControlRestartsAsItsWhiteModel() {
+        Network flat = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-2", EmtExtensionsXmlReader::readNetwork);
+        EmtNetworkPreprocessor.preprocess(flat, LocalComputationManager.getDefault());
+        compareDeblocked("black-box-gfl-all-deblocked", vscBench("all-blackbox"), flat, DEBLOCKING_VSC1,
+                List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
+    /**
+     * The deblocked benches' tolerances: the bus voltages' fundamentals, relative; the converters' powers' and DC voltages' 20 ms means, pu
+     * - upstream's ATP's 3e-2, the black box's P and Q unfiltered, the white control's through its 1 ms measurement lag, a bridge left to
+     * its diodes measured meanwhile.
+     *
+     * <p>Run 2026-12-02: {@code gfl_vsc}, the bus voltages 2.2e-5, VSC1's P 2.8e-3 and Q 1.4e-2 while blocked, VSC2's P 5e-3; {@code
+     * gfm_converter}, the bus voltages 1.45e-4 in the 20 ms after the deblocking - upstream's ATP 1.9e-6: the DLL's indices turned a step
+     * on, as in a fault ({@link #theReferenceBlackBoxConverterControlRunsAsItsWhiteModel}) -, VSC2's P 9e-3 after it and Q 1.3e-2 while
+     * blocked - ATP's 8.3e-3 and 1.3e-2.
+     */
+    private static final double DEBLOCKED_VOLTAGE = 2.5e-4;
+    private static final double DEBLOCKED_MEAN = 3e-2;
+
+    /** {@code blackBox} against {@code white} through {@code events}' block and deblocking, as upstream's ATP holds them. */
+    private static void compareDeblocked(String name, Network blackBoxNetwork, Network whiteNetwork, List<EmtEvent> events, List<String[]> phases,
+                                         double voltage, double mean) {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 0.8, FREQUENCY);
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(blackBoxNetwork, Path.of("target", "emtp", name), settings, events),
+                EmtpSettings.defaults()).output();
+        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(whiteNetwork, Path.of("target", "emtp", name + "-white"), settings, events),
+                EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.40, 0.42}, {0.52, 0.54}, {0.56, 0.58}, {0.62, 0.64}, {0.76, 0.78}}) {
+            for (String[] phase : phases) {
+                String scope = EmtpNetlistWriter.voltageScope(phase[0], phase[1].charAt(0));
+                double expected = white.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = blackBox.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "%s %s%s %.2f-%.2f s: black box %+.2e off white%n", name, phase[0], phase[1], window[0], window[1],
+                        actual / expected - 1.0);
+                softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(voltage * expected));
+            }
+            for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC")) {
+                double expected = white.mean("control:" + signal, window[0], window[1]);
+                double actual = blackBox.mean("control:" + signal, window[0], window[1]);
+                System.out.printf(Locale.ROOT, "%s %s %.2f-%.2f s: white %.6f, black box %+.2e%n", name, signal, window[0], window[1], expected, actual - expected);
+                softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1]).isCloseTo(expected, within(mean));
+            }
+        }
         softly.assertAll();
     }
 

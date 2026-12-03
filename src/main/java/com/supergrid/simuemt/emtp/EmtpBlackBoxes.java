@@ -17,10 +17,13 @@ import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxSignal;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
+import com.powsybl.simuemt.extensions.event.ReferenceStep;
 import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
 import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
+import com.powsybl.simuemt.extensions.hvdc.OvercurrentProtection;
 import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModels;
+import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.extensions.pss.Pss1AModel;
 import com.powsybl.simuemt.extensions.pss.PssModel;
 
@@ -77,7 +80,21 @@ final class EmtpBlackBoxes {
     /** What EMTP cannot write of {@code network}'s black boxes: upstream's rules for a backend loading win32 DLLs, then what this backend
      * does not write yet. */
     static List<String> unsupportedReasons(Network network) {
-        return new ArrayList<>(BlackBoxModels.unsupportedReasons(network, BACKEND, DLL_PLATFORM).stream().map(String::strip).toList());
+        List<String> reasons = new ArrayList<>(BlackBoxModels.unsupportedReasons(network, BACKEND, DLL_PLATFORM).stream().map(String::strip).toList());
+        // Restarted by its protection, a black box restarts its own state through its CONVERTER_BLOCKED input back to 0; one that does not
+        // read it, never told it was blocked, upstream's backends refuse alike.
+        network.getVoltageSourceConverterStream().filter(BlackBoxModels::coversConverterControl).filter(converter -> !readsBlocking(converter))
+                .filter(converter -> converter.getExtension(VscProtectionModel.class) instanceof OvercurrentProtection protection
+                        && protection.getAutomaticRestart().isPresent())
+                .forEach(converter -> reasons.add("converter '" + converter.getId() + "' restarts automatically but its control is a black box"
+                        + " that does not read its blocking, whose state is inside the binary"));
+        return reasons;
+    }
+
+    /** Whether {@code converter}'s black box reads whether the host has blocked it ({@link BlackBoxQuantity#CONVERTER_BLOCKED}): only then is
+     * it deblocked, restarting its own state as that input falls back to 0. */
+    static boolean readsBlocking(VoltageSourceConverter converter) {
+        return BlackBoxModels.of(converter).getInputs().stream().anyMatch(input -> input.quantity() == BlackBoxQuantity.CONVERTER_BLOCKED);
     }
 
     /** Runs {@code writing} with the netlist {@code netlist} as the one its black boxes' DLLs are copied beside. */
@@ -97,10 +114,13 @@ final class EmtpBlackBoxes {
      * voltage on {@code efd}, also scoped ({@code control:<name>_EFD}); its stabilizer's output, if it gives it out, on {@code vs} for the
      * record only, scoped as a typed PSS1A's ({@code control:<name>_P1VS}). Covering the turbine-governor too, initialised on the load
      * flow's mechanical power {@code Pm0} as well, it drives the mass's power {@code massPower} with its own, scoped as a typed governor's
-     * ({@code control:<name>_PM}), as {@link #speedBlackBox} does.
+     * ({@code control:<name>_PM}), as {@link #speedBlackBox} does. The run's steps on its voltage and power references, {@code voltageStep}
+     * and {@code powerStep} ({@code null}: none), on its inputs bound to those references' deviations, 0 without one (upstream's {@code
+     * 71a4d92a}): the references themselves are inside it.
      */
     static List<EmtpSynchronousMachines.Device> excitation(Generator generator, String name, MachineInitialState initial, String vt, String vs,
-                                                           String speed, String efd, String massPower) {
+                                                           String speed, String efd, String massPower, ReferenceStep voltageStep, ReferenceStep powerStep,
+                                                           double timeStepSeconds) {
         BlackBoxModel<Generator> model = BlackBoxModels.of(generator);
         boolean withPss = model.covers(com.powsybl.simuemt.extensions.blackbox.BlackBoxSlot.PSS);
         List<EmtpSynchronousMachines.Device> devices = new ArrayList<>();
@@ -109,6 +129,12 @@ final class EmtpBlackBoxes {
             String constant = name + "_BBX_" + input.port();
             if (input.isConstant() || input.quantity() == BlackBoxQuantity.PSS_OUTPUT_PU && vs == null) {
                 devices.add(constant(constant, input.isConstant() ? input.constant() : 0.0));
+                inputs.add(constant);
+                continue;
+            }
+            if (input.quantity() == BlackBoxQuantity.VOLTAGE_REFERENCE_DEVIATION_PU || input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU) {
+                devices.add(deviation(constant, input.quantity() == BlackBoxQuantity.VOLTAGE_REFERENCE_DEVIATION_PU ? voltageStep : powerStep, vt,
+                        timeStepSeconds));
                 inputs.add(constant);
                 continue;
             }
@@ -167,10 +193,11 @@ final class EmtpBlackBoxes {
      * stabilizer -: its DLL's instance on the speed per unit {@code speed}, a constant on a port held at one. A governor's power, from the
      * load flow's {@code Pm0}, drives the machine's mass's power {@code massPower}, scoped as a typed governor's ({@code control:<name>_PM});
      * a stabilizer's output, from rest at 0, goes on {@code vs}, the typed regulator's stabilizing input, scoped as a typed PSS1A's
-     * ({@code control:<name>_P1VS}).
+     * ({@code control:<name>_P1VS}). The run's step on the power reference, {@code powerStep} ({@code null}: none), on its input bound to
+     * that reference's deviation, 0 without one (upstream's {@code 71a4d92a}).
      */
     static List<EmtpSynchronousMachines.Device> speedBlackBox(Generator generator, String name, MachineInitialState initial, String speed, String massPower,
-                                                              String vs) {
+                                                              String vs, ReferenceStep powerStep, double timeStepSeconds) {
         BlackBoxModel<Generator> model = BlackBoxModels.of(generator);
         boolean governor = BlackBoxModels.coversGovernor(generator);
         List<EmtpSynchronousMachines.Device> devices = new ArrayList<>();
@@ -182,6 +209,10 @@ final class EmtpBlackBoxes {
                 inputs.add(constant);
             } else if (input.quantity() == BlackBoxQuantity.ROTOR_SPEED_PU) {
                 inputs.add(speed);
+            } else if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU) {
+                String deviation = name + "_BBX_" + input.port();
+                devices.add(deviation(deviation, powerStep, speed, timeStepSeconds));
+                inputs.add(deviation);
             } else {
                 throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': input '" + input.port() + "' reads " + input.quantity()
                         + ", which EMTP does not feed a black box reading the speed");
@@ -205,6 +236,21 @@ final class EmtpBlackBoxes {
             devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(name + "_P1VS", name + "_P1VS", List.of(vs), 0.0, "u[1]")));
         }
         return devices;
+    }
+
+    /** {@code signal}, a reference's deviation: {@code step}'s, on the time step from its instant, or 0 without one ({@code any} an input the
+     * function reads nothing of). */
+    private static EmtpSynchronousMachines.Device deviation(String signal, ReferenceStep step, String any, double timeStepSeconds) {
+        if (step == null) {
+            return constant(signal, 0.0);
+        }
+        return EmtpSynchronousMachines.function(signal, signal, List.of(any), 0.0, number(step.deltaPu()) + "*" + EmtpVoltageSourceConverters.step("t-("
+                + number(NumericalAids.switchingInstant(step.timeSeconds(), timeStepSeconds)) + ")") + "+0*u[1]");
+    }
+
+    /** Whether {@code generator}'s black box reads {@code quantity}, a reference's deviation: only then is that reference stepped. */
+    static boolean readsDeviation(Generator generator, BlackBoxQuantity quantity) {
+        return BlackBoxModels.of(generator) != null && BlackBoxModels.of(generator).getInputs().stream().anyMatch(input -> input.quantity() == quantity);
     }
 
     private static EmtpSynchronousMachines.Device constant(String signal, double value) {
@@ -239,8 +285,8 @@ final class EmtpBlackBoxes {
         lines.add(WRAPPER + ",");
         // The DLL not copied for this instance; the project folder, then the DLL, each a count of lines and the lines.
         lines.add("0");
-        lines.addAll(path(project + "\\"));
-        lines.addAll(path(dll.toString()));
+        lines.addAll(path(readablePath(project.toAbsolutePath() + "\\")));
+        lines.addAll(path(readablePath(dll.toAbsolutePath().toString())));
         // The model's initialisation called; no interpolation; warnings allowed; the parameters' limits and fixed values enforced;
         // its initialisation not called from a snapshot; several calls a step allowed; released at once; not computed at t = 0; EMTP's
         // step taken if the DLL has none.
@@ -290,6 +336,14 @@ final class EmtpBlackBoxes {
      * injects into its DC terminal 1 ({@link #dcCurrentOutput}), in place of the EMFs' power over the DC voltage; the power stage around
      * them - reactor, capacitor, initial state - is the averaged converter its interface describes, as upstream's ATP and PSCAD build it.
      *
+     * <p>A blockable converter - blocked by an order or by its protection, upstream's {@code 0ebcdf0b} - is cut from its EMFs and left to
+     * its diodes as a typed one ({@code EmtpVoltageSourceConverters#blocking}), the black box told it through its {@code CONVERTER_BLOCKED}
+     * input, the valves' gate {@code <id>_GATE}, to hold its integrators itself, its currents then read on the converter's meter, from the
+     * bus into it, as a typed control reads them. Deblocked again - by an order or an automatic restart, upstream's {@code 3837a194} - only
+     * through that input back to 0, the black box restarting its own state; one that does not read it is refused a deblocking. Its power
+     * reference ({@code ACTIVE_POWER_REFERENCE_PU}, upstream's {@code 1f71cc38}) the load flow's - this backend writes no step on it -, and
+     * its limits and droop the network's ({@code BlackBoxModels#converterLimit}).
+     *
      * <p>Its modulation indices are those of the step before: parked a step back ({@code <id>_THB}), they are turned a step on in
      * alpha-beta - as upstream's ATP, PSCAD and Xyce turn a DLL's three-phase outputs -, on top of the step every EMF of this backend is put
      * ahead. Measured 2026-11-22 on {@code vsc-monopole-infinite-buses-2-blackbox}: parked in the frame itself, VSC1's EMF turned back
@@ -316,11 +370,28 @@ final class EmtpBlackBoxes {
         double emfMagnitude = Math.hypot(initial.directEmf(), initial.quadratureEmf());
         double emfAngle = angle0 + Math.atan2(initial.quadratureEmf(), initial.directEmf());
         List<String> inputs = new ArrayList<>();
+        boolean blockable = devices.stream().anyMatch(d -> d.lines().get(0).startsWith("_c_fu;" + id + "_GATE;"));
+        // Blockable, its currents read on its meter, from the bus into it - its sources', counted out of it, cut once it is blocked -, as
+        // a typed control's.
+        String[] read = blockable ? new String[] {id + "_IMa", id + "_IMb", id + "_IMc"} : i;
+        double currentBase = blockable ? ibpk : -ibpk;
         for (BlackBoxSignal input : model.getInputs()) {
             String pin = id + input.port();
-            if (input.isConstant()) {
-                devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + pin + ";1;1;" + pin + ",", number(input.constant()) + ",S1,")));
+            if (input.isConstant() || input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU) {
+                // Its power reference the load flow's: this backend writes no step on a converter's.
+                double constant = input.isConstant() ? input.constant() : initial.activePower();
+                devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + pin + ";1;1;" + pin + ",", number(constant) + ",S1,")));
                 inputs.add(pin);
+                continue;
+            }
+            if (input.quantity() == BlackBoxQuantity.CONVERTER_BLOCKED) {
+                // 1 once blocked - the valves' gate, 1 - <id>_RUN, of a blockable converter (EmtpVoltageSourceConverters#blocking) -, else 0.
+                if (blockable) {
+                    inputs.add(id + "_GATE");
+                } else {
+                    devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + pin + ";1;1;" + pin + ",", "0,S1,")));
+                    inputs.add(pin);
+                }
                 continue;
             }
             int phase = switch (input.quantity()) {
@@ -336,8 +407,8 @@ final class EmtpBlackBoxes {
                 case TERMINAL_VOLTAGE_A_PU, TERMINAL_VOLTAGE_B_PU, TERMINAL_VOLTAGE_C_PU -> devices.add(EmtpSynchronousMachines.function(pin, pin,
                         List.of(v[phase]), initial.terminalVoltage() * Math.cos(angle0 + offset), "u[1]/" + number(vbpk)));
                 case CONVERTER_CURRENT_A_PU, CONVERTER_CURRENT_B_PU, CONVERTER_CURRENT_C_PU -> devices.add(EmtpSynchronousMachines.function(pin, pin,
-                        List.of(i[phase]), Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
-                                * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset), "-u[1]/" + number(ibpk)));
+                        List.of(read[phase]), Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
+                                * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset), "u[1]/(" + number(currentBase) + ")"));
                 default -> pin = dc;
             }
             inputs.add(pin);
@@ -354,8 +425,8 @@ final class EmtpBlackBoxes {
                 case DC_VOLTAGE_BASE_KV -> initial.dcNominalVoltage();
                 case ACTIVE_POWER_CONTROL -> initial.activePowerControl() ? 1.0 : 0.0;
                 case AC_VOLTAGE_CONTROL -> initial.acVoltageControl() ? 1.0 : 0.0;
-                default -> throw new PowsyblException("SimuEmt Plus: converter '" + converter.getId() + "': no initial value of "
-                        + initialValue.quantity() + " for a black-box control");
+                default -> BlackBoxModels.converterLimit(initialValue.quantity(), converter, initial).orElseThrow(() -> new PowsyblException(
+                        "SimuEmt Plus: converter '" + converter.getId() + "': no initial value of " + initialValue.quantity() + " for a black-box control"));
             });
         }
         // Its modulation indices - or, a black box covering the converter's electrical part, its EMFs per unit and its DC current.
@@ -399,8 +470,8 @@ final class EmtpBlackBoxes {
         }
         devices.add(EmtpVoltageSourceConverters.park(id + "_ED", id + "_ED", emf, before, "COS", 1.0, initial.directEmf(), false));
         devices.add(EmtpVoltageSourceConverters.park(id + "_EQ", id + "_EQ", emf, before, "SIN", 1.0, initial.quadratureEmf(), true));
-        devices.add(EmtpVoltageSourceConverters.park(id + "_ID", id + "_ID", i, theta, "COS", -ibpk, initial.directCurrent(), false));
-        devices.add(EmtpVoltageSourceConverters.park(id + "_IQ", id + "_IQ", i, theta, "SIN", -ibpk, initial.quadratureCurrent(), true));
+        devices.add(EmtpVoltageSourceConverters.park(id + "_ID", id + "_ID", read, theta, "COS", currentBase, initial.directCurrent(), false));
+        devices.add(EmtpVoltageSourceConverters.park(id + "_IQ", id + "_IQ", read, theta, "SIN", currentBase, initial.quadratureCurrent(), true));
         devices.add(EmtpVoltageSourceConverters.park(id + "_VD", id + "_VD", v, theta, "COS", vbpk, initial.terminalVoltage(), false));
         devices.add(EmtpVoltageSourceConverters.park(id + "_VQ", id + "_VQ", v, theta, "SIN", vbpk, 0.0, true));
         List<String> dq = List.of(id + "_VD", id + "_VQ", id + "_ID", id + "_IQ");
@@ -625,18 +696,44 @@ final class EmtpBlackBoxes {
                 data));
     }
 
-    /** {@code path} as the device reads one: its count of lines, then its lines of {@link EmtpNetlistWriter#MAX_LINE} characters. */
+    /**
+     * {@code path} as the device reads one: its count of lines, then its lines of {@link EmtpNetlistWriter#MAX_LINE} characters - each but
+     * the last that long exactly: the device pads a shorter one back to it with a space (a line cut a character short of an '_' read {@code
+     * gf m_vsc_win32.dll}, 2026-12-02). A line starting with an '_', which EMTP would read as a device's first line, refused: {@link
+     * #readablePath} spells the path so that none does.
+     */
     static List<String> path(String path) {
+        if (!readable(path)) {
+            throw new PowsyblException("SimuEmt Plus: a path EMTP cannot read, a line of it starting with '_': " + path);
+        }
         List<String> lines = new ArrayList<>();
         for (int start = 0; start < path.length(); start += EmtpNetlistWriter.MAX_LINE) {
-            String line = path.substring(start, Math.min(path.length(), start + EmtpNetlistWriter.MAX_LINE));
-            if (line.startsWith("_")) {
-                // EMTP would read it as a device's first line.
-                throw new PowsyblException("SimuEmt Plus: a path EMTP cannot read, a line of it starting with '_': " + path);
-            }
-            lines.add(line);
+            lines.add(path.substring(start, Math.min(path.length(), start + EmtpNetlistWriter.MAX_LINE)));
         }
         lines.add(0, Integer.toString(lines.size()));
         return lines;
+    }
+
+    /**
+     * {@code path}, absolute, spelt so that no line of it as {@link #path} cuts it starts with an '_': a {@code .\\} after its root at a
+     * time - the same file to Windows -, each putting every character after it two on.
+     */
+    static String readablePath(String path) {
+        int root = path.indexOf('\\') + 1;
+        String spelt = path;
+        while (!readable(spelt)) {
+            spelt = spelt.substring(0, root) + ".\\" + spelt.substring(root);
+        }
+        return spelt;
+    }
+
+    /** Whether no line of {@code path} as {@link #path} cuts it starts with an '_'. */
+    static boolean readable(String path) {
+        for (int start = 0; start < path.length(); start += EmtpNetlistWriter.MAX_LINE) {
+            if (path.charAt(start) == '_') {
+                return false;
+            }
+        }
+        return true;
     }
 }
