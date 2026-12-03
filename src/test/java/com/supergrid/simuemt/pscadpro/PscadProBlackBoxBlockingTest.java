@@ -9,10 +9,14 @@ import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
+import com.powsybl.simuemt.extensions.event.DcFault;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
 import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.event.VoltageReferenceStep;
+import com.powsybl.simuemt.extensions.hvdc.AutomaticRestart;
+import com.powsybl.simuemt.extensions.hvdc.OvercurrentProtection;
+import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.pscad.PscadEdition;
@@ -39,19 +43,25 @@ import static org.assertj.core.api.Assertions.within;
 
 /**
  * Upstream's black-box converters blocked and deblocked in PSCAD Professional ({@code 59a5318d}, the {@code @Tag("professional")} part
- * of upstream's {@code PscadBlackBoxModelTest} run live), and its machine black boxes' reference steps ({@code 71a4d92a}): each bench
- * from rest, released at 2 s, held to its white control run alike in PSCAD Professional, and to the same black box in EMTP - its win32
- * build, from the steady state, its events 2.2 s earlier ({@link com.supergrid.simuemt.emtp.EmtpBlackBoxTest}).
+ * of upstream's {@code PscadBlackBoxModelTest} run live), on the benches behind converter transformers ({@code 47d40fe7}), one protected
+ * and restarted, and its machine black boxes' reference steps ({@code 71a4d92a}): each bench from rest, released at 2 s, held to its
+ * white control run alike in PSCAD Professional, and to the same black box in EMTP - its win32 build, from the steady state, its events
+ * 2.2 s earlier ({@link com.supergrid.simuemt.emtp.EmtpBlackBoxTest}).
  *
  * <p>While a bridge is left to its diodes, PSCAD's and EMTP's part whatever the control: there the black box is held to EMTP through its
  * gap to the white control, PSCAD's against EMTP's.
  *
- * <p>Run 2026-12-03, 4 min 40 the four. Against the white control: the bus voltages 3.2e-5 ({@code gfl_vsc}) and 1.5e-6 ({@code
- * gfm_vsc}, {@code gfm_converter}); the means 2.95e-2 (VSC1's Q while blocked, upstream's ATP 1.4e-2 in EMTP) and 4.2e-3 after the
- * deblocking, its power ramped back; 2.6e-2 (VSC2's Q while blocked). Against EMTP out of the blocking: the bus voltages 8.6e-4 just
- * after the deblocking, the means 9.4e-3; through it, the gaps to the white control 1.4e-6 and 2.6e-3. {@code gfm_vsc} and {@code
- * gfm_converter} gave PSCAD the same run: blockable, a black-box converter is written as a typed one around its EMFs. {@code
- * avr_tgov1}: the power 3.5e-7, the speed 4.1e-8, the bus voltages 2.8e-6 off the white models; 1.2e-4, 2.9e-5 and 1.3e-3 off EMTP.
+ * <p>Behind the transformers, upstream's {@code 4b1d3d7c} at least: until then PSCAD left the bridge's rails on a step after its cut
+ * closed again, the upper valve rectifying, the pole shorted to earth on that step and the capacitor rung to -350 kV - the GFM's DC
+ * voltage down to 0.58 pu, VSC1 settling at 0.671 pu after its restart.
+ *
+ * <p>Run 2026-12-03 on {@code 4b1d3d7c}, 5 min 25 the five. Against the white control: the bus voltages 3.9e-6 ({@code gfl_vsc}), 2.9e-5 (protected) and
+ * 1.5e-6 ({@code gfm_vsc}, {@code gfm_converter}); the means 1.6e-2 (VSC2's P just after the deblocking, the white control's 1 ms lag),
+ * 8.2e-3 (protected) and 5.4e-3. Against EMTP out of the blocking: the bus voltages 1.7e-5, the means 1.9e-3 (VSC1's P); through it, the
+ * gaps to the white control 1e-6 and 1.7e-4 - on the benches tied to the earthed buses, 8.6e-4, 9.4e-3 and 2.6e-3, the DC zero sequence
+ * through them. {@code gfm_vsc} and {@code gfm_converter} gave PSCAD the same run: blockable, a black-box converter is written as a typed
+ * one around its EMFs. {@code avr_tgov1}: the power 3.5e-7, the speed 4.1e-8, the bus voltages 2.8e-6 off the white models; 1.2e-4,
+ * 2.9e-5 and 1.3e-3 off EMTP.
  *
  * <p>Tagged {@code pscad} and {@code emtp}: run with {@code mvn test -Ppscad,emtp}.
  *
@@ -96,6 +106,22 @@ class PscadProBlackBoxBlockingTest {
                 shift -> deblocking("VSC1", shift), 2.3, 2.5, DEBLOCKED_STARTS, CONVERTER_MEASUREMENTS, DEBLOCKED);
     }
 
+    /** Example 2's converters as {@code gfl_vsc.dll}, VSC1 under an overcurrent protection of 2 pu restarting it once, tripped by a 10 ohm
+     * fault on its pole from 2.5 to 2.55 s and restarted by it, against its white control alike. */
+    @Test
+    void theReferenceBlackBoxWholeConverterControlTripsAndRestartsAsItsWhiteModel() {
+        compare("black-box-gfl-all-protected", () -> protectedVsc1(vscBench("-all-blackbox")), () -> protectedVsc1(vscBench("")), 3.4,
+                shift -> List.of(new DcFault("FDC", "DC1P", 10.0, 2.5 - shift, 2.55 - shift)), 2.5, 2.6,
+                new double[] {2.2, 2.4, 2.62, 2.7, 2.8, 3.0, 3.2, 3.36}, CONVERTER_MEASUREMENTS, DEBLOCKED);
+    }
+
+    /** {@code network} with VSC1 under an overcurrent protection of 2 pu restarting it once. */
+    private static Network protectedVsc1(Network network) {
+        network.getVoltageSourceConverter("VSC1").addExtension(VscProtectionModel.class,
+                new OvercurrentProtection(2.0, 0.0, new AutomaticRestart(0.5, 0.02, 0.1, 1)));
+        return network;
+    }
+
     /**
      * Upstream's {@code avr_tgov1.dll} taking the run's reference steps on its deviation inputs ({@code 71a4d92a}), the white simplified
      * AVR and TGOV1 on their references: phase A of B2 faulted from 2.5 to 2.6 s, the voltage reference up 0.02 pu at 4.7 s, the power
@@ -113,21 +139,22 @@ class PscadProBlackBoxBlockingTest {
 
     /** The converters' bus voltages, relative, and powers and DC voltages' means, pu: against the white control - the means as upstream's
      * ATP holds them, the black box's P and Q unfiltered, the white control's through its 1 ms lag -, then against EMTP. */
-    private static final Tolerances DEBLOCKED = new Tolerances(5e-5, 3e-2, 1e-3, 1.5e-2);
+    private static final Tolerances DEBLOCKED = new Tolerances(5e-5, 3e-2, 1e-4, 5e-3);
     /** The machine's bus voltages, relative: against the white models, then against EMTP. */
     private static final Tolerances MACHINE_STEPS = new Tolerances(1e-5, 0.0, 2e-3, 0.0);
 
-    /** Example 3's VSC2 under its whole grid-forming control: as the flat files give it (no suffix), as {@code gfm_vsc.dll} ({@code
-     * -full-blackbox}) or whole as {@code gfm_converter.dll} ({@code -converter-blackbox}). */
+    /** Example 3 behind its converter transformers, VSC2 under its whole grid-forming control: as the flat files give it (no suffix), as
+     * {@code gfm_vsc.dll} ({@code -full-blackbox}) or whole as {@code gfm_converter.dll} ({@code -converter-blackbox}). */
     private static Network gridFormingBench(String variant) {
-        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3" + variant, EmtExtensionsXmlReader::readNetwork);
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3-transformers" + variant, EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         return network;
     }
 
-    /** Example 2 as the flat files give it (no suffix) or its two converters as {@code gfl_vsc.dll} ({@code -all-blackbox}). */
+    /** Example 2 behind its converter transformers, as the flat files give it (no suffix) or its two converters as {@code gfl_vsc.dll}
+     * ({@code -all-blackbox}). */
     private static Network vscBench(String variant) {
-        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-2" + variant, EmtExtensionsXmlReader::readNetwork);
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-2-transformers" + variant, EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         return network;
     }
