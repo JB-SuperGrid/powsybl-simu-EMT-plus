@@ -16,11 +16,15 @@ import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
+import com.powsybl.simuemt.extensions.event.DcFault;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
 import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.extensions.event.VoltageReferenceStep;
+import com.powsybl.simuemt.extensions.hvdc.AutomaticRestart;
+import com.powsybl.simuemt.extensions.hvdc.OvercurrentProtection;
+import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.extensions.machine.SubtransientMachineModel;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
@@ -824,6 +828,12 @@ class EmtpBlackBoxTest {
         softly.assertAll();
     }
 
+    /*
+     * The blocked benches are examples 2 and 3 behind their converter transformers ({@code -transformers}, upstream's VscCommonModePath):
+     * blockable, a converter's EMFs are centred on its DC midpoint, 250 kV on these monopoles, which, tied straight to the infinite buses'
+     * earthed stars, drove some 70 kA of DC zero sequence through them (2026-12-03), unseen in P, Q and the fundamentals.
+     */
+
     /** VSC2 of example 3 blocked by its order at 0.3 s, deblocked at 0.5 s. */
     private static final List<EmtEvent> DEBLOCKING_VSC2 = List.of(new ConverterBlocking("VSC2", 0.3), new ConverterDeblocking("VSC2", 0.5));
     /** VSC1 of example 2 - its power station - blocked by its order at 0.3 s, deblocked at 0.5 s. */
@@ -838,7 +848,7 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxWholeGridFormingControlRestartsAsItsWhiteModel() {
-        compareDeblocked("black-box-gfm-full-deblocked", gridFormingBench("-full-blackbox"), gridFormingBench(""), DEBLOCKING_VSC2,
+        compareDeblocked("black-box-gfm-full-deblocked", gridFormingBench("-transformers-full-blackbox"), gridFormingBench("-transformers"), DEBLOCKING_VSC2,
                 List.of(new String[] {"B1", "A"}, new String[] {"B2", "A"}, new String[] {"B2", "B"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
     }
 
@@ -846,7 +856,8 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxGridFormingConverterRestartsAsItsWhiteModel() {
-        compareDeblocked("black-box-gfm-converter-deblocked", gridFormingBench("-converter-blackbox"), gridFormingBench(""), DEBLOCKING_VSC2,
+        compareDeblocked("black-box-gfm-converter-deblocked", gridFormingBench("-transformers-converter-blackbox"), gridFormingBench("-transformers"),
+                DEBLOCKING_VSC2,
                 List.of(new String[] {"B1", "A"}, new String[] {"B2", "A"}, new String[] {"B2", "B"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
     }
 
@@ -859,10 +870,28 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxWholeConverterControlRestartsAsItsWhiteModel() {
-        Network flat = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-2", EmtExtensionsXmlReader::readNetwork);
-        EmtNetworkPreprocessor.preprocess(flat, LocalComputationManager.getDefault());
-        compareDeblocked("black-box-gfl-all-deblocked", vscBench("all-blackbox"), flat, DEBLOCKING_VSC1,
+        compareDeblocked("black-box-gfl-all-deblocked", vscBench("transformers-all-blackbox"), vscBench("transformers"), DEBLOCKING_VSC1,
                 List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
+    /**
+     * The same converters, VSC1 under an overcurrent protection of 2 pu restarting it once ({@code AutomaticRestart(0.5, 0.02, 0.1, 1)}): a
+     * 10 ohm fault on its DC terminal DC1P from 0.3 to 0.35 s trips it - the black box told so through its {@code CONVERTER_BLOCKED} input,
+     * its running flag the protection's - and it restarts at 0.39 s, its power ramped back; against the white control so protected.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxWholeConverterControlTripsAndRestartsAsItsWhiteModel() {
+        compareDeblocked("black-box-gfl-all-protected", protectedVsc1(vscBench("transformers-all-blackbox")), protectedVsc1(vscBench("transformers")),
+                List.of(new DcFault("FDC", "DC1P", 10.0, 0.3, 0.35)),
+                List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
+    /** {@code network} with VSC1 under an overcurrent protection of 2 pu restarting it once. */
+    private static Network protectedVsc1(Network network) {
+        network.getVoltageSourceConverter("VSC1").addExtension(VscProtectionModel.class,
+                new OvercurrentProtection(2.0, 0.0, new AutomaticRestart(0.5, 0.02, 0.1, 1)));
+        return network;
     }
 
     /**
@@ -870,12 +899,12 @@ class EmtpBlackBoxTest {
      * - upstream's ATP's 3e-2, the black box's P and Q unfiltered, the white control's through its 1 ms measurement lag, a bridge left to
      * its diodes measured meanwhile.
      *
-     * <p>Run 2026-12-02: {@code gfl_vsc}, the bus voltages 2.2e-5, VSC1's P 2.8e-3 and Q 1.4e-2 while blocked, VSC2's P 5e-3; {@code
-     * gfm_converter}, the bus voltages 1.45e-4 in the 20 ms after the deblocking - upstream's ATP 1.9e-6: the DLL's indices turned a step
-     * on, as in a fault ({@link #theReferenceBlackBoxConverterControlRunsAsItsWhiteModel}) -, VSC2's P 9e-3 after it and Q 1.3e-2 while
-     * blocked - ATP's 8.3e-3 and 1.3e-2.
+     * <p>Run 2026-12-03, behind the converter transformers: {@code gfl_vsc}, the bus voltages 8.1e-5, VSC2's P 2.3e-2 just after the
+     * deblocking, VSC1's 1.4e-2 along its ramp; protected, 4.3e-5 and 2.2e-2 (VSC1's P just after the restart); {@code gfm_vsc} and {@code
+     * gfm_converter}, 1.7e-6 and 5.4e-3 (VSC2's P) - on the benches tied to the earthed buses, the DC zero sequence through them, {@code
+     * gfm_converter}'s bus voltages had been 1.45e-4 and VSC2's Q 1.3e-2 while blocked.
      */
-    private static final double DEBLOCKED_VOLTAGE = 2.5e-4;
+    private static final double DEBLOCKED_VOLTAGE = 1e-4;
     private static final double DEBLOCKED_MEAN = 3e-2;
 
     /** {@code blackBox} against {@code white} through {@code events}' block and deblocking, as upstream's ATP holds them. */

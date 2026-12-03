@@ -64,6 +64,7 @@ import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
 import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
 import com.powsybl.simuemt.extensions.excitation.limiter.Dec2AModel;
 import com.powsybl.simuemt.extensions.governor.TGov3Model;
+import com.powsybl.simuemt.extensions.hvdc.VscCommonModePath;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusEmf;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusGeneratorModel;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusLoadModel;
@@ -244,6 +245,8 @@ public final class EmtpNetlistWriter {
         OPERATED_ENDS.set(events.stream().filter(BranchOperation.class::isInstance).map(e -> operatedEndKey(((BranchOperation) e).branchId(),
                 ((BranchOperation) e).side().getNum())).collect(java.util.stream.Collectors.toSet()));
         ElectricalNodes nodes = ElectricalNodes.of(network, events);
+        // A blockable converter centred on its DC midpoint, its AC side earthed: reported, as upstream's backends do.
+        VscCommonModePath.warn(network, nodes);
         NODES.set(nodes);
         REPRESENTATIVES.set(network.getBusBreakerView().getBusStream().collect(java.util.stream.Collectors.toMap(Identifiable::getId,
                 b -> nodes.representative(b).getId())));
