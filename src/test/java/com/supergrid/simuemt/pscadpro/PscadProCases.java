@@ -425,7 +425,7 @@ public final class PscadProCases {
                         List.of(new DcFault("FDC", "DC3P", 0.0, 2.3, 12.0), new DcSwitchOperation("DCB", 2.302, BreakerAction.OPEN),
                                 new BranchOperation("T3", TwoSides.ONE, 2.36, BreakerAction.OPEN, FaultClearing.AT_CURRENT_ZERO)), CONVERTERS_ON_TIME_STEP,
                         Kind.FROM_REST),
-                converters("mmc-meshed-line-cut", () -> preprocessed("vsc-three-terminal-meshed-mmc", false, true), new DcFault("FDC", "DC2M", 0.0, 2.3, 2.5),
+                converters("mmc-meshed-line-cut", PscadProCases::meshed, new DcFault("FDC", "DC2M", 0.0, 2.3, 2.5),
                         new DcSwitchOperation("DCB", 2.302, BreakerAction.OPEN), new DcSwitchOperation("DCB3", 2.302, BreakerAction.OPEN),
                         new DcSwitchOperation("DCB", 2.6, BreakerAction.CLOSE), new DcSwitchOperation("DCB3", 2.6, BreakerAction.CLOSE)),
                 // The events
@@ -550,6 +550,15 @@ public final class PscadProCases {
             events.add(new BranchOperation("T" + station, TwoSides.ONE, 2.34, BreakerAction.OPEN, FaultClearing.AT_CURRENT_ZERO));
         }
         return events.toArray(EmtEvent[]::new);
+    }
+
+    /** Example 4 meshed with MMC stations, protected at 2.3 pu, as upstream's {@code AtpSolverIntegrationTest} has it since its {@code
+     * 1f71cc38}: at 2 pu, the droop's power loop's proportional gain took VSC3's arms past it, blocking it. */
+    private static Network meshed() {
+        Network network = bench("vsc-three-terminal-meshed-mmc");
+        network.getVoltageSourceConverters().forEach(converter -> converter.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.3, 0.0)));
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
     }
 
     /** Example 4 with its DC breaker DCB, its stations protected, VSC3 alone with a DC reactor, as upstream's selective clearing has it. */
