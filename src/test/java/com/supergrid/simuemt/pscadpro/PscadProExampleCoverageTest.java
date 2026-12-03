@@ -10,6 +10,7 @@ import com.powsybl.iidm.network.Network;
 import com.powsybl.iidm.network.VoltageSourceConverter;
 import com.powsybl.simuemt.extensions.hvdc.AveragedConverterModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
+import com.powsybl.simuemt.extensions.hvdc.DcVoltageDroopLaw;
 import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModel;
 import com.powsybl.simuemt.extensions.hvdc.control.GridFormingControl;
 import com.powsybl.simuemt.extensions.hvdc.control.PowerFrequencyDroop;
@@ -22,6 +23,7 @@ import com.powsybl.simuemt.pscad.PscadEdition;
 import com.powsybl.simuemt.pscad.PscadOutput;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.testresources.DcLossBalance;
+import com.powsybl.simuemt.testresources.DcPoles;
 import com.powsybl.simuemt.testresources.ExampleCatalogue;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.assertj.core.api.SoftAssertions;
@@ -51,7 +53,10 @@ import static org.assertj.core.api.Assertions.within;
  * what the other converters actually deliver, through the DC network, plus every phase reactor's {@code R |i|^2} - rather than to the
  * load flow's, which knows no phase reactor (OpenLoadFlow's converter loss is on the DC current, see
  * {@code docs/converter-losses-in-load-flow.md}): 0.3% to 0.5% of its rating off the load flow's on the network studies (CIGRE B4's CBA1
- * 5.4e-3), 7.2e-5 at most off the circuit's balance on 2026-11-28, a rigid bipole's. A grid-forming converter's
+ * 5.4e-3), 7.2e-5 at most off the circuit's balance on 2026-11-28, a rigid bipole's. A {@code DC_DROOP} converter's power off the load
+ * flow's along its droop law at the DC voltage it ends on; a pole with no V_DC converter, its droop stations sharing those losses, its DC
+ * voltages within 2e-3 pu (InterOPERA's three-terminal demonstrator, upstream's {@code cd2efbb1}: 1.4e-3, its droop stations 5.8e-3 off
+ * the load flow's along their law). A grid-forming converter's
  * power off the load flow's along its swing law at the speed its virtual machine ends on, the network's frequency a little off 50 Hz,
  * as upstream's {@code XyceSolverIntegrationTest} holds them - over 7 s rather than 3. The scenarios' physics are
  * held tighter elsewhere: {@link PscadProBeyondFreeTest}, {@link PscadProConvertersTest}, {@link PscadProCigreDcs2Test}, {@link
@@ -80,6 +85,8 @@ class PscadProExampleCoverageTest {
     /** A loss-taking V_DC converter's active power against the circuit's balance: 7.2e-5 at most, a rigid bipole's (2026-11-28). */
     private static final double LOSS_TAKER_POWER_TOLERANCE = 2.0e-4;
     private static final double DC_VOLTAGE_TOLERANCE = 1.0e-3;
+    /** A pole whose droop stations share its losses, no V_DC converter taking them: InterOPERA's 1.4e-3 (2026-12-03). */
+    private static final double DROOP_SHARED_DC_VOLTAGE_TOLERANCE = 2.0e-3;
     /** PSCAD's solid DC ground, ohm: earth itself - near enough nothing for upstream's DcLossBalance, which takes a resistance. */
     private static final double SOLID_DC_GROUND_OHM = 1.0e-6;
 
@@ -120,8 +127,14 @@ class PscadProExampleCoverageTest {
         for (VoltageSourceConverter converter : network.getVoltageSourceConverters()) {
             if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl control) {
                 offsets.put(converter.getId(), swingPowerMw(converter, control, out, from, runEnd));
+            } else {
+                droopPowerMw(converter, out, from, runEnd).ifPresent(offset -> offsets.put(converter.getId(), offset));
             }
         }
+        // A pole with no V_DC converter: its droop stations take the losses the load flow does not know, its DC voltage down with them.
+        Map<String, Integer> poles = DcPoles.of(network);
+        java.util.Set<Integer> taken = new java.util.HashSet<>();
+        DcPoles.lossTakers(network).forEach(id -> taken.add(poles.get(id)));
         // Each pole's loss-taking V_DC converter at the power the circuit gives (upstream's DcLossBalance): what the others actually
         // deliver, through the DC network, and every phase reactor's losses, which the load flow knows nothing of. PSCAD's solid DC
         // ground is earth itself (PscadCircuitBuilder#addDcSide), where the other backends write 1e-2 ohm.
@@ -155,7 +168,8 @@ class PscadProExampleCoverageTest {
             softly.assertThat(p).as("%s: %s's power at the end against %s, pu", example, id, lossTaker ? "the circuit's balance" : "the load flow's")
                     .isCloseTo(0.0, within(lossTaker ? LOSS_TAKER_POWER_TOLERANCE : POWER_TOLERANCE));
             softly.assertThat(q).as("%s: %s's reactive power at the end against the load flow's, pu", example, id).isCloseTo(0.0, within(POWER_TOLERANCE));
-            softly.assertThat(vdc).as("%s: %s's DC voltage at the end against the load flow's, pu", example, id).isCloseTo(0.0, within(DC_VOLTAGE_TOLERANCE));
+            double dcTolerance = taken.contains(poles.get(id)) ? DC_VOLTAGE_TOLERANCE : DROOP_SHARED_DC_VOLTAGE_TOLERANCE;
+            softly.assertThat(vdc).as("%s: %s's DC voltage at the end against the load flow's, pu", example, id).isCloseTo(0.0, within(dcTolerance));
         }
         System.out.printf(Locale.ROOT, "%s: %d nodes; buses within %.1e pu, converters' powers within %.1e pu, DC voltages within %.1e pu%n", example,
                 circuit.nodes().size(), worstBus, worstPower, worstDc);
@@ -177,6 +191,17 @@ class PscadProExampleCoverageTest {
         double dcVoltage = out.mean(converter.getId() + "_VDC", from, to);
         double dcDroop = control.getDcVoltageDroop().map(d -> -d.gain() * (dcVoltage - initial.dcVoltage() / initial.dcNominalVoltage())).orElse(0.0);
         return (law[0] * (speed - 1.0) + 2.0 * law[1] * acceleration + damping + dcDroop) * initial.baseApparentPower();
+    }
+
+    /** A {@code DC_DROOP} converter's power off the load flow's along its droop law, MW ({@link DcVoltageDroopLaw}, as the controls read
+     * it): its reduction at the DC voltage it ends on, the losses the load flow does not know pulling the voltage down. None without a law. */
+    private static java.util.Optional<Double> droopPowerMw(VoltageSourceConverter converter, PscadOutput out, double from, double to) {
+        AveragedVscInitialState initial = AveragedVscInitialState.of(converter, (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class));
+        return DcVoltageDroopLaw.of(converter, initial).map(law -> {
+            double dcVoltage = out.mean(converter.getId() + "_VDC", from, to);
+            double reduction = law.segments().stream().mapToDouble(s -> s.gain() * (s.clamp(dcVoltage) - s.clamp(law.dcVoltage0()))).sum();
+            return -reduction * initial.baseApparentPower();
+        });
     }
 
     private static double rating(VoltageSourceConverter converter) {
