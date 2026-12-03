@@ -183,6 +183,7 @@ class EmtpExampleCoverageTest {
             "ieee39-mix65",
             "ieee39-sync",
             "ieee68-dc",
+            "interopera-3t",
             "kundur-dc",
             "promotion-dc",
             "vsc-three-terminal",
@@ -211,7 +212,8 @@ class EmtpExampleCoverageTest {
 
     /** The network-scale studies, upstream's since {@code 401c921c}. */
     private static final List<String> STUDIES = List.of("cigre-b4", "ieee14-dc", "ieee39-dc", "ieee39-gfl", "ieee39-gfl65", "ieee39-gfm", "ieee39-gfm65",
-            "ieee39-mix65", "ieee39-sync", "ieee68-dc", "kundur-dc", "promotion-dc");
+            "ieee39-mix65", "ieee39-sync", "ieee68-dc", "interopera-3t", "kundur-dc",
+            "promotion-dc");
 
     /** Every example written, or refused naming what it holds that is not written yet; the written ones pinned. */
     @Test
@@ -290,9 +292,14 @@ class EmtpExampleCoverageTest {
         // The network-scale studies' converters, from their load flow, still settling at 0.2 s - their stations' buses up to 3.5e-4 pu and
         // 0.082 degree off it (run 2026-11-26) -: their studies hold them through their events.
         boolean study = STUDIES.contains(name);
+        // A DC grid with no V_DC converter, its droop stations sharing the losses the load flow does not know - its DC voltages down, the
+        // stations along their droops -: InterOPERA's buses settled 1.2e-3 pu and 0.14 degree off it, EMTP's steady state 7.1e-4, PSCAD
+        // Professional alike (2026-12-03).
+        boolean droopShared = network.getVoltageSourceConverterCount() > 0 && network.getVoltageSourceConverterStream()
+                .noneMatch(c -> c.getControlMode() == com.powsybl.iidm.network.AcDcConverter.ControlMode.V_DC);
         double pu = MAGNETIZED_AND_TAPPED.equals(name) ? 1.5e-2 : name.startsWith("createTwoBusNetworkWithOel1B") ? 3.0e-4
-                : "createTwoBusNetworkWithSaturatedMachine".equals(name) ? 2.0e-4 : study ? 5.0e-4 : 1.0e-4;
-        double degrees = MAGNETIZED_AND_TAPPED.equals(name) ? 0.1 : study ? 0.1 : 0.01;
+                : "createTwoBusNetworkWithSaturatedMachine".equals(name) ? 2.0e-4 : droopShared ? 1.5e-3 : study ? 5.0e-4 : 1.0e-4;
+        double degrees = MAGNETIZED_AND_TAPPED.equals(name) ? 0.1 : droopShared ? 0.2 : study ? 0.1 : 0.01;
         for (Bus bus : network.getBusBreakerView().getBuses()) {
             if (Double.isNaN(bus.getV())) {
                 continue;
@@ -335,7 +342,7 @@ class EmtpExampleCoverageTest {
             // the load flow leaves out: its converter bus 0.02 to 0.03 degree off behind a converter transformer, and vsc-monopole's and
             // vsc-monopole-2's machines, free of any governor, slowing down - their angles 0.04 degree off at 0.2 s, 0.18 at 0.8 s (runs
             // 2026-11-14). Their steady state within 0.01. CIGRE DCS2's VSC stations alike: 0.031 degree at its offshore buses (2026-11-15).
-            double lastDegrees = bergeron ? 0.2 : name.startsWith("vsc-") || name.startsWith("cigre-dcs2") ? 0.05 : degrees;
+            double lastDegrees = bergeron || droopShared ? 0.2 : name.startsWith("vsc-") || name.startsWith("cigre-dcs2") ? 0.05 : degrees;
             softly.assertThat(errors[3]).as("%s, %s's last period, degrees", name, bus.getId()).isCloseTo(0.0, within(lastDegrees));
         }
         System.out.printf(Locale.ROOT, "%s: buses within %.1e pu and %.1e degree%n", name, worstPu, worstDegrees);
