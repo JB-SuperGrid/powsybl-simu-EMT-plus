@@ -437,6 +437,35 @@ public class EmtpVscFaultAgainstPscadTest {
                 "CD1", "CD2"), "promotion-dc-ac-fault-a1", 5.0e-3, 2.0e-3, 0.03, false, PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
     }
 
+    /**
+     * InterOPERA's three terminals ({@code interopera-3t}) through its specifications' three-phase fault at NW's positive pole's connection
+     * point, BANWP, 150 ms through 0.902 ohm, each phase cleared at its current's zero, as upstream's {@code InterOperaScenarioTest}:
+     * CNWP riding it through on reactive current, its PLL frozen below 0.5 pu, its dynamic braking system latched as the pole rises past
+     * 525 kV. PSCAD's 2.2 s on, from rest. Every converter, the poles' DC nodes and CNWP's braking system's power, by 20 ms windows:
+     * PSCAD's offshore grid-forming CNEP and CNEN carry a 50 Hz ripple on their measured powers from rest, +-1.2e-2 pu, barely damped
+     * (1.17e-2 half a second on) - a DC offset trapped in the offshore network, EMTP's steady state none -, which 5 ms windows read as a
+     * 1.2e-2 gap, their means alike. Settled within 1e-4 pu, through the fault and the recovery 6e-3.
+     *
+     * <p>Run 2026-12-04, 70 s the two: settled within 1.4e-5 pu of PSCAD's; through the fault and the recovery the converters and the
+     * DC nodes within 8.7e-4 (CSWP's power), CNWP's AC voltage 8.4e-4; CNWP's braking system's power within 4.2e-3, its latch set
+     * some 0.6 ms apart.
+     */
+    @Test
+    void interoperasPositivePoleRidesThroughAFaultAtNwInEmtpAsInPscadProfessional() throws IOException {
+        List<Channel> channels = new ArrayList<>(converters("CNWP", "CNWN", "CSWP", "CSWN", "CNEP", "CNEN"));
+        for (String node : List.of("DNWP", "DSWP", "DNEP")) {
+            channels.add(new Channel(node, EmtpVoltageSourceConverters.dcVoltageScope(node), "V_" + node, 500.0e3));
+        }
+        channels.add(new Channel("CNWP_PCHOP", "control:CNWP_PCHOP", "CNWP_PCHOP", 1.0));
+        compare(() -> {
+            Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
+                    ExampleNetworks.resource("/interopera-3t-extensions.xml"));
+            EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+            return network;
+        }, start -> List.of(new BusFault("FNW", "BANWP", "ABC", true, 0.902, start, start + 0.15, FaultClearing.AT_CURRENT_ZERO)), channels,
+                "interopera-fault-banwp", 20.0e-3, 1.0e-4, 6.0e-3, true, 2.2, PscadSwitching.INTERPOLATED);
+    }
+
     public static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
                                 double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
                                 PscadSwitching switching) throws IOException {
