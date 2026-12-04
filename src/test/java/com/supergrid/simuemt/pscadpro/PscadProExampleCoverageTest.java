@@ -11,7 +11,7 @@ import com.powsybl.iidm.network.VoltageSourceConverter;
 import com.powsybl.simuemt.extensions.hvdc.AveragedConverterModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.DcVoltageDroopLaw;
-import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModel;
+import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModels;
 import com.powsybl.simuemt.extensions.hvdc.control.GridFormingControl;
 import com.powsybl.simuemt.extensions.hvdc.control.PowerFrequencyDroop;
 import com.powsybl.simuemt.extensions.hvdc.control.VirtualSynchronousMachine;
@@ -187,7 +187,7 @@ class PscadProExampleCoverageTest {
             case PowerFrequencyDroop droop -> new double[] {1.0 / droop.droop(), droop.filterTimeConstant() / (2.0 * droop.droop())};
         };
         double damping = control.getTransientDamping().map(d -> d.gain() * d.timeConstant() * acceleration).orElse(0.0);
-        AveragedVscInitialState initial = AveragedVscInitialState.of(converter, (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class));
+        AveragedVscInitialState initial = AveragedVscInitialState.of(converter, (AveragedConverterModel) VoltageSourceConverterModels.of(converter));
         double dcVoltage = out.mean(converter.getId() + "_VDC", from, to);
         double dcDroop = control.getDcVoltageDroop().map(d -> -d.gain() * (dcVoltage - initial.dcVoltage() / initial.dcNominalVoltage())).orElse(0.0);
         return (law[0] * (speed - 1.0) + 2.0 * law[1] * acceleration + damping + dcDroop) * initial.baseApparentPower();
@@ -196,7 +196,7 @@ class PscadProExampleCoverageTest {
     /** A {@code DC_DROOP} converter's power off the load flow's along its droop law, MW ({@link DcVoltageDroopLaw}, as the controls read
      * it): its reduction at the DC voltage it ends on, the losses the load flow does not know pulling the voltage down. None without a law. */
     private static java.util.Optional<Double> droopPowerMw(VoltageSourceConverter converter, PscadOutput out, double from, double to) {
-        AveragedVscInitialState initial = AveragedVscInitialState.of(converter, (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class));
+        AveragedVscInitialState initial = AveragedVscInitialState.of(converter, (AveragedConverterModel) VoltageSourceConverterModels.of(converter));
         return DcVoltageDroopLaw.of(converter, initial).map(law -> {
             double dcVoltage = out.mean(converter.getId() + "_VDC", from, to);
             double reduction = law.segments().stream().mapToDouble(s -> s.gain() * (s.clamp(dcVoltage) - s.clamp(law.dcVoltage0()))).sum();
@@ -205,7 +205,7 @@ class PscadProExampleCoverageTest {
     }
 
     private static double rating(VoltageSourceConverter converter) {
-        return ((AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class)).getRatedApparentPower();
+        return ((AveragedConverterModel) VoltageSourceConverterModels.of(converter)).getRatedApparentPower();
     }
 
     /** The example on its load flow, as upstream's coverage test readies it: a bench of files, or a network with a DC side, through the

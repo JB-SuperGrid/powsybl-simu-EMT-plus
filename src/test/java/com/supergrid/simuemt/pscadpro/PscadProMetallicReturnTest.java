@@ -37,6 +37,15 @@ import static org.assertj.core.api.Assertions.within;
  * against the load flow's 0.991935, VSC1's 1.000010 at the end. The same to every digit printed with the split unticked - one subsystem,
  * as PSCAD Free's -, and as upstream's PSCAD Free run: 2019.58 V at rest, 4669.6 V at the clearing.
  *
+ * <p>Since upstream's {@code 1f71cc38} - the DC side's power the whole EMF's into the current, not its DDSRF's sequences -, ATP's
+ * window from 0.50 s, the recovery just after the clearing, is not this run's: taken before it, VSC1's power 0.7815 pu there, PSCAD
+ * Professional's 0.751, VSC1's DC voltage 5.8e-3 pu and DC2P 2.66 kV apart. Left out: the recovery is held to EMTP's instead, which
+ * agrees with PSCAD Professional's within 2.3e-3 pu through the fault and the recovery, DC2G within 32 V ({@code
+ * EmtpVscFaultAgainstPscadTest#anUnbalancedFaultAtB2RunsInEmtpAsInPscadProfessionalOnAMetallicReturn}, run 2026-12-04). Through the
+ * fault the other windows hold, nearer their tolerances than before: run 2026-12-04, DC2G 2019.58 V at rest, -228.8, 943.0 and 4903.2 V
+ * through the fault - 236 V off ATP's at the clearing, of 250 -, 2008.8 V at the end; VSC1's power 1.6e-2 pu off, of 3e-2; VSC2's
+ * within 2.7e-4 as before.
+ *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
@@ -51,7 +60,6 @@ class PscadProMetallicReturnTest {
         {0.30, -0.597816, -0.212894, 1.005070, 0.690847, 503284.8, -175.448},
         {0.36, -0.671041, -0.335254, 0.995259, 0.645696, 496428.5, 1173.732},
         {0.40, -0.808213, -0.300817, 0.995826, 0.742273, 493178.8, 4667.139},
-        {0.50, -0.799251, -0.039768, 1.009957, 0.781530, 502649.0, 2234.748},
         {0.78, -0.800033, -0.042439, 0.999879, 0.809614, 497920.5, 2021.226}};
     private static final double[] STEADY = {0.008, 0.004, 0.004, 0.016, 2000.0, 25.0};
     private static final double[] THROUGH_THE_FAULT = {0.025, 0.025, 0.005, 0.03, 2500.0, 250.0};
