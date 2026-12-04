@@ -98,7 +98,10 @@ import static org.assertj.core.api.Assertions.within;
  * alone grid-forming) - six grid-following, the network is lost, G31 out of step: held apart ({@link #ieee39WithSixGridFollowingSourcesIsLostThroughTheFault}). The load step: the centre of inertia's
  * nadir 80, 110 and 67 mHz, its RoCoF over 500 ms -0.075, -0.100 and -0.048 Hz/s, with the machines, grid-following and
  * grid-forming; 141 and 64 mHz, -0.115 and -0.038 Hz/s, six replaced; the grid-forming stations' virtual machines taking up 0.024 to
- * 0.027 of their rating for good, New England settling on its new angle without swinging.
+ * 0.027 of their rating for good, New England settling on its new angle without swinging. Their DC grid's voltages through the
+ * fault 0.841 to 1.117 pu since upstream's {@code 1f71cc38} - the DC side's power the whole EMF's into the current, not its DDSRF's
+ * sequences: CL35's lowest 0.841 grid-following, 0.855 grid-forming, 0.848 six replaced, 0.846 mixed (run 2026-12-04), 0.85 to 0.86
+ * before.
  * Every channel is written, a sample a millisecond, to {@code target/fault-swing/<case>.csv}. About 3 minutes a case;
  * {@code -Dpscad.faults=ieee68-dc-fault-b1,...} runs only those.
  *
@@ -228,14 +231,14 @@ class PscadProFaultSwingTest {
                 // A solid three-phase fault, 100 ms
                 new Expected("ieee39-sync-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 19.0, 24.0, 0.594, 0.173)), 0.0, 9.0, 0.03,
                         1.0e-3),
-                new Expected("ieee39-gfl-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 29.5, 37.0, 0.680, 0.160)), 0.85, 1.12, 0.07,
+                new Expected("ieee39-gfl-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 29.5, 37.0, 0.680, 0.160)), 0.83, 1.12, 0.07,
                         1.0e-3),
-                new Expected("ieee39-gfm-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 18.0, 22.5, 0.464, 0.296)), 0.86, 1.115, 0.006,
+                new Expected("ieee39-gfm-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 18.0, 22.5, 0.464, 0.296)), 0.845, 1.125, 0.006,
                         1.0e-3, 0.005, null),
                 // Six machines replaced, the swings no decaying sine's past the first: their damping held through every machine's speed.
-                new Expected("ieee39-gfm65-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 14.0, 17.5, nan, nan)), 0.86, 1.11, 0.007,
+                new Expected("ieee39-gfm65-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 14.0, 17.5, nan, nan)), 0.84, 1.11, 0.007,
                         1.0e-3, 0.005, null),
-                new Expected("ieee39-mix65-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 27.0, 34.0, nan, nan)), 0.85, 1.115, 0.01,
+                new Expected("ieee39-mix65-fault-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 27.0, 34.0, nan, nan)), 0.835, 1.115, 0.01,
                         1.0e-3, 0.005, null),
                 // Bus 16's load up 494 MW. Grid-forming, New England settles on its new angle without swinging: its amplitude alone.
                 new Expected("ieee39-sync-load-step-b16", 2.5, nan, List.of(new Swing(label, List.of(), g39, 6.2, 7.8, 0.600, 0.228)), 0.0, 9.0, 0.005,
@@ -410,7 +413,8 @@ class PscadProFaultSwingTest {
      * on its law, every one blocked; held to their runs by hand of 2026-11-08.
      *
      * <p>Its stations protected against their arms' overcurrent, nothing clearing it: every station blocks on its own overcurrent,
-     * nearest first, its DC current up to 4.8 to 5.4 pu - run 2026-11-09, D1 0.4 ms on, C2 12.6, D2 13.3, B1 35.8, A1 93.6 - then the
+     * nearest first, its DC current up to 4.8 to 5.4 pu - run 2026-12-04, D1 0.4 ms on, C2 12.6, D2 13.3, B1 86.9, A1 94.1; B1 35.8
+ * before upstream's {@code 1f71cc38}, its droop station's power loop with no proportional gain then, 0.8 since - then the
      * half-bridges' diodes feed the fault from the AC grids, the onshore PCCs down to 0.22 and 0.29 pu and staying under 0.4, the DC
      * voltages down under 0.16 pu, never up to A1's and B1's choppers.
      *
@@ -435,7 +439,7 @@ class PscadProFaultSwingTest {
         boolean cleared = name.endsWith("-cleared");
         List<Blocking> blockings = cleared
                 ? Stream.of("CD1", "CC2", "CD2", "CB1", "CA1").map(s -> new Blocking(s, 0.0, 2.5)).toList()
-                : List.of(new Blocking("CD1", 0.0, 2.0), new Blocking("CC2", 10.0, 16.0), new Blocking("CD2", 10.0, 17.0), new Blocking("CB1", 30.0, 42.0),
+                : List.of(new Blocking("CD1", 0.0, 2.0), new Blocking("CC2", 10.0, 16.0), new Blocking("CD2", 10.0, 17.0), new Blocking("CB1", 80.0, 95.0),
                         new Blocking("CA1", 85.0, 105.0));
         SoftAssertions softly = new SoftAssertions();
         for (Blocking blocking : blockings) {

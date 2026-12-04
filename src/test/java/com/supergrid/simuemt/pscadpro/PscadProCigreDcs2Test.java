@@ -120,8 +120,9 @@ class PscadProCigreDcs2Test {
 
     /**
      * A solid three-phase fault on BAB3, CMB3's 380 kV side, from 2.3 to 2.4 s, run 5 s: CMB3, its voltage gone, unable to deliver its
-     * power through the fault; its DC voltage's peak among 20 ms means ATP's, Xyce's and Kestrel's 1.1515 pu, within 2e-3; at the end
-     * each station back on its law within 0.5 MW.
+     * power through the fault; its DC voltage's peak among 20 ms means ATP's 1.1559 pu, within 2e-3 - Xyce's and Kestrel's 1.1556; 1.1515
+     * in all three before upstream's {@code 1f71cc38}, the droop stations' power loops' proportional gain; PSCAD Professional 1.1560 (run
+     * 2026-12-03) -; at the end each station back on its law within 0.5 MW.
      */
     @Test
     void anOnshoreAcFaultIsRiddenThrough(@TempDir Path tempDir) {
@@ -135,7 +136,7 @@ class PscadProCigreDcs2Test {
         System.out.printf(Locale.ROOT, "AC fault: CMB3's power %.4f pu through it, its DC voltage's peak %.5f pu%n", through, peak);
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(through).as("CMB3's power through the fault, pu").isCloseTo(0.0, within(0.02));
-        softly.assertThat(peak).as("CMB3's DC voltage's peak, pu: the other backends'").isCloseTo(1.1515, within(0.002));
+        softly.assertThat(peak).as("CMB3's DC voltage's peak, pu: the other backends'").isCloseTo(1.1559, within(0.002));
         for (String id : STATIONS) {
             double rating = rating(run.network, id);
             double p = run.output.mean(id + "_P", 4.8, 5.0) * rating;
