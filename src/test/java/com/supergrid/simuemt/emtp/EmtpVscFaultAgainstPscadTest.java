@@ -13,10 +13,12 @@ import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
+import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
 import com.powsybl.simuemt.extensions.event.DcFault;
 import com.powsybl.simuemt.extensions.event.DcSwitchOperation;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
+import com.powsybl.simuemt.extensions.hvdc.DcChopperModel;
 import com.powsybl.simuemt.extensions.hvdc.OvercurrentProtection;
 import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
@@ -31,6 +33,8 @@ import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.Writer;
@@ -452,18 +456,82 @@ public class EmtpVscFaultAgainstPscadTest {
      */
     @Test
     void interoperasPositivePoleRidesThroughAFaultAtNwInEmtpAsInPscadProfessional() throws IOException {
+        compare(() -> interOpera(true), start -> List.of(new BusFault("FNW", "BANWP", "ABC", true, 0.902, start, start + 0.15,
+                FaultClearing.AT_CURRENT_ZERO)), interOperaChannels(true), "interopera-fault-banwp", 20.0e-3, 1.0e-4, 6.0e-3, true, 2.2,
+                PscadSwitching.INTERPOLATED);
+    }
+
+    /**
+     * InterOPERA's offshore positive pole tripped - CNEP and its two parks WNEP1 and WNEP2 blocked, as upstream's {@code
+     * InterOperaScenarioTest}: the onshore droops take the pole down to their 450 kV floor. As {@link
+     * #interoperasPositivePoleRidesThroughAFaultAtNwInEmtpAsInPscadProfessional}, by 20 ms windows, the 450 ms after the trip all held as
+     * its transient, within 1e-2 pu; but CNEP's AC voltage, its island dead: what is left on it decays apart, EMTP's 0.026 pu and PSCAD's
+     * 0.169 from 30 to 50 ms after the trip, both under 0.01 300 ms on - how the blocked bridges and parks let the island's cables
+     * discharge, not the DC grid's answer.
+     *
+     * <p>Run 2026-12-04: settled within 1.4e-5 pu; the onshore converters and the DC nodes within 3.9e-4 (CSWP's power); CNEP's power
+     * 6.8e-3 over the window it is blocked in, its reactive power 2.7e-3, the island's discharge again.
+     */
+    @Test
+    void interoperasOffshorePositivePoleTripsInEmtpAsInPscadProfessional() throws IOException {
+        compare(() -> interOpera(true), start -> List.of(new ConverterBlocking("CNEP", start), new ConverterBlocking("WNEP1", start),
+                new ConverterBlocking("WNEP2", start)), interOperaChannels(true).stream().filter(c -> !c.label().equals("CNEP_VAC")).toList(),
+                "interopera-trip-cnep", 20.0e-3, 1.0e-4, 1.0e-2, false, 2.2, PscadSwitching.INTERPOLATED);
+    }
+
+    /**
+     * InterOPERA's onshore CNWP tripped, its dynamic braking system burning the positive pole's surplus with the converter blocked - or,
+     * the braking systems taken out as in D3.1's studies ({@code braking} false), CSWP's droop taking the pole's infeed alone. As {@link
+     * #interoperasOffshorePositivePoleTripsInEmtpAsInPscadProfessional}, within 6e-3 pu braking, 2e-3 without.
+     *
+     * <p>Run 2026-12-04: settled within 1.4e-5 pu; braking, the converters and the DC nodes within 1.2e-3 (CSWP's power), CNWP's braking
+     * system's power 5.1e-3, CSWP's none in both; without, within 7.6e-4 (CSWP's power).
+     */
+    @ParameterizedTest(name = "braking {0}")
+    @ValueSource(booleans = {true, false})
+    void interoperasOnshoreConverterTripsInEmtpAsInPscadProfessional(boolean braking) throws IOException {
+        compare(() -> interOpera(braking), start -> List.of(new ConverterBlocking("CNWP", start)), interOperaChannels(braking),
+                "interopera-trip-cnwp" + (braking ? "" : "-no-braking"), 20.0e-3, 1.0e-4, braking ? 6.0e-3 : 2.0e-3, false, 2.2,
+                PscadSwitching.INTERPOLATED);
+    }
+
+    /**
+     * InterOPERA's CNWP asked for 0.1 pu more at once ({@link ConverterPowerStep}): its droop curve shifted, the positive pole's two
+     * onshore droops sharing the change along their laws - CNWP from -0.413 to -0.368 pu, CSWP to -0.458. As {@link
+     * #interoperasOffshorePositivePoleTripsInEmtpAsInPscadProfessional}, within 1e-4 pu throughout.
+     *
+     * <p>Run 2026-12-04: within 1.4e-5 pu settled, 2.4e-5 through the step (CNWP's reactive power).
+     */
+    @Test
+    void interoperasOnshoreDroopsShareAPowerStepInEmtpAsInPscadProfessional() throws IOException {
+        compare(() -> interOpera(true), start -> List.of(new ConverterPowerStep("CNWP", start, 0.1)), interOperaChannels(true),
+                "interopera-step-cnwp", 20.0e-3, 1.0e-4, 1.0e-4, false, 2.2, PscadSwitching.INTERPOLATED);
+    }
+
+    /** InterOPERA's three terminals, preprocessed, their onshore dynamic braking systems taken out unless {@code braking}. */
+    private static Network interOpera(boolean braking) {
+        Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
+                ExampleNetworks.resource("/interopera-3t-extensions.xml"));
+        if (!braking) {
+            network.getVoltageSourceConverterStream().forEach(converter -> converter.removeExtension(DcChopperModel.class));
+        }
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
+    /** InterOPERA's six converters, its positive pole's three DC nodes, and the onshore positive poles' braking systems' powers if {@code
+     * braking}. */
+    private static List<Channel> interOperaChannels(boolean braking) {
         List<Channel> channels = new ArrayList<>(converters("CNWP", "CNWN", "CSWP", "CSWN", "CNEP", "CNEN"));
         for (String node : List.of("DNWP", "DSWP", "DNEP")) {
             channels.add(new Channel(node, EmtpVoltageSourceConverters.dcVoltageScope(node), "V_" + node, 500.0e3));
         }
-        channels.add(new Channel("CNWP_PCHOP", "control:CNWP_PCHOP", "CNWP_PCHOP", 1.0));
-        compare(() -> {
-            Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
-                    ExampleNetworks.resource("/interopera-3t-extensions.xml"));
-            EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
-            return network;
-        }, start -> List.of(new BusFault("FNW", "BANWP", "ABC", true, 0.902, start, start + 0.15, FaultClearing.AT_CURRENT_ZERO)), channels,
-                "interopera-fault-banwp", 20.0e-3, 1.0e-4, 6.0e-3, true, 2.2, PscadSwitching.INTERPOLATED);
+        if (braking) {
+            for (String id : List.of("CNWP", "CSWP")) {
+                channels.add(new Channel(id + "_PCHOP", "control:" + id + "_PCHOP", id + "_PCHOP", 1.0));
+            }
+        }
+        return channels;
     }
 
     public static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
