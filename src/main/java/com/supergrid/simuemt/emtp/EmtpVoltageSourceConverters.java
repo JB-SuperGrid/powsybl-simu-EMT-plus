@@ -16,6 +16,7 @@ import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.event.BreakerAction;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
+import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
 import com.powsybl.simuemt.extensions.event.DcFault;
 import com.powsybl.simuemt.extensions.event.DcSwitchOperation;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
@@ -75,7 +76,8 @@ import static com.supergrid.simuemt.emtp.EmtpSynchronousMachines.function;
  * <p><b>The converter's power stage.</b> Per phase, an EMF - a controlled voltage source ({@code _cV}) - from the converter's star
  * point, isolated (1 Gohm to earth), through the phase reactor's resistance and inductance to its bus, {@code 16L/Dt} across the
  * inductance; the current from the bus into the converter read on the source's observe pin. On the DC side, the current that carries
- * the EMFs' power - {@code (ed id + eq iq) S / max(Vdc, 0.1 Vdc,nom)}, less an {@link AveragedDcChopperModel}'s {@code d Vdc / R} -
+ * the EMFs' power - {@code (ed id + eq iq) S / max(Vdc, 0.1 Vdc,nom)}, less an {@link AveragedDcChopperModel}'s {@code d Vdc / R}, its
+ * share {@code d} latched between its activation and deactivation voltages and cut at its energy rating if it has them -
  * into DC terminal 1 and out of terminal 2, a controlled current source ({@code _cI}) between nodes of its own tied to the DC nodes by
  * {@link NumericalAids#CURRENT_SOURCE_TIE_RESISTANCE_OHM}; and the DC capacitor across the two DC nodes. An {@link AveragedMmcModel}
  * running, CIGRE B4.57's type 4: its EMFs behind half an arm, its equivalent capacitor and DC current on a node of its own behind two
@@ -211,6 +213,22 @@ final class EmtpVoltageSourceConverters {
             reasons.add("converter '" + converter.getId() + "' is deblocked but once after its blocking, which is not written yet");
         }
         return reasons;
+    }
+
+    /** Why {@code step} cannot be written yet - empty if it can: on a converter with a typed grid-following control on its power, or on a
+     * DC voltage droop, and once only. */
+    static List<String> unsupportedPowerStepReasons(Network network, ConverterPowerStep step, List<? extends EmtEvent> events) {
+        VoltageSourceConverter converter = network.getVoltageSourceConverter(step.converterId());
+        if (converter == null || com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)
+                || !(converter.getExtension(VscControlModel.class) instanceof GridFollowingControl)
+                || !AveragedVscInitialState.of(converter, (AveragedConverterModel) VoltageSourceConverterModels.of(converter)).activePowerControl()) {
+            return List.of("converter '" + step.converterId() + "''s power reference is stepped, but it is no converter whose typed grid-following"
+                    + " control holds its power");
+        }
+        if (events.stream().filter(e -> e instanceof ConverterPowerStep s && s.converterId().equals(step.converterId())).count() > 1) {
+            return List.of("converter '" + step.converterId() + "''s power reference is stepped more than once");
+        }
+        return List.of();
     }
 
     /** Why the DC events cannot be written yet - empty if they can: a DC switch operated but a closed hybrid breaker opened, then reclosed and
@@ -386,6 +404,14 @@ final class EmtpVoltageSourceConverters {
      * never ({@link #blocking}). */
     static List<EmtpSynchronousMachines.Device> converter(VoltageSourceConverter converter, String[] phaseNodes, double offsetDegrees,
                                                           EmtpSimulationSettings settings, double blockingSeconds, double deblockingSeconds) {
+        return converter(converter, phaseNodes, offsetDegrees, settings, blockingSeconds, deblockingSeconds, null);
+    }
+
+    /** The same, its power reference stepped by {@code powerStep} ({@code null}: never) - a typed grid-following control's only
+     * ({@link #unsupportedPowerStepReasons}). */
+    static List<EmtpSynchronousMachines.Device> converter(VoltageSourceConverter converter, String[] phaseNodes, double offsetDegrees,
+                                                          EmtpSimulationSettings settings, double blockingSeconds, double deblockingSeconds,
+                                                          ConverterPowerStep powerStep) {
         AveragedConverterModel model = (AveragedConverterModel) VoltageSourceConverterModels.of(converter);
         AveragedVscInitialState initial = AveragedVscInitialState.of(converter, model);
         double omega = 2.0 * Math.PI * settings.nominalFrequencyHz();
@@ -498,7 +524,7 @@ final class EmtpVoltageSourceConverters {
         String qError = id + "_IQE";
         double trackingGain = 1.0 / Math.max(tau, MIN_TRACKING_TIME_CONSTANT);
         if (initial.activePowerControl()) {
-            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain, settings.timeStepSeconds());
+            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain, settings.timeStepSeconds(), powerStep);
         } else {
             devices.add(function(id + "_IDE", dError, List.of(vdc), 0.0, number(initial.dcVoltage() / initial.dcNominalVoltage()) + "-u[1]"));
         }
@@ -677,11 +703,17 @@ final class EmtpVoltageSourceConverters {
             running = "*u[4]";
         }
         if (converter.getExtension(DcChopperModel.class) instanceof AveragedDcChopperModel averaged) {
-            double span = averaged.getFullConductionVoltage() - averaged.getActivationVoltage();
+            double span = averaged.getFullConductionVoltage() - averaged.getDeactivationVoltage();
             String duty = id + "_DCH";
-            devices.add(function(id + "_DCH", duty, List.of(vPole, vReturn), 0.0, clamp01("((u[1]-u[2])/" + number(dcBaseVolts) + "-" + number(averaged.getActivationVoltage())
-                    + ")/" + number(span))));
+            devices.add(function(id + "_DCH", duty, List.of(vPole, vReturn), 0.0, clamp01("((u[1]-u[2])/" + number(dcBaseVolts) + "-"
+                    + number(averaged.getDeactivationVoltage()) + ")/" + number(span))));
             String resistance = number(averaged.resistanceOhm(initial.dcNominalVoltage()));
+            if (averaged.hasLatch()) {
+                duty = chopperLatch(devices, id, averaged, duty, vPole, vReturn, dcBaseVolts, resistance, settings.timeStepSeconds());
+            }
+            // The power it burns, pu of the converter's rating, recorded as the other backends' PCHOP.
+            devices.add(scoped(function(id + "_PCHOP", id + "_PCHOP", List.of(duty, vPole, vReturn), 0.0, "u[1]*(u[2]-u[3])*(u[2]-u[3])/" + resistance + "/"
+                    + number(initial.baseApparentPower() * 1.0e6))));
             if (chopperAtTerminal(converter)) {
                 // Across its DC terminal, on its own current source (dcSide): out of the pole, its terminal's voltage over its resistance.
                 devices.add(function(id + "_ICH", id + "_ICH", List.of(duty, vPole, vReturn), 0.0, "-u[1]*(u[2]-u[3])/" + resistance));
@@ -833,6 +865,38 @@ final class EmtpVoltageSourceConverters {
         devices.add(element("_RLC", id + "_CSG", List.of(id + "_CZ", capacitor), number(NumericalAids.VALVE_GRADING_OHM) + ",0,0,0,0,"));
         devices.add(element("_RLC", id + "_PSN", List.of(pole, ret), number(NumericalAids.MMC_POLE_SNUBBER_OHM) + ",0," + number(NumericalAids.MMC_POLE_SNUBBER_F)
                 + ",0,0,"));
+    }
+
+    /**
+     * A latched DC chopper's share of the time it conducts, {@code <id>_CHG}: its share {@code duty}, from its deactivation voltage,
+     * times its latch {@code <id>_CHLY}, 1 while it may conduct - set as the DC voltage rises above its activation voltage while energy
+     * is left, cleared as it falls below its deactivation voltage or once the energy burnt, {@code <id>_CHE} (MJ), reaches its rating, for
+     * good; a limited integrator within [0, 1] on {@code 2 / Dt}, set or cleared within the step, as upstream's {@code 06988e41} in ATP
+     * ({@link AveragedDcChopperModel}).
+     */
+    private static String chopperLatch(List<EmtpSynchronousMachines.Device> devices, String id, AveragedDcChopperModel chopper, String duty, String vPole,
+                                       String vReturn, double dcBaseVolts, String resistance, double timeStepSeconds) {
+        String conducting = id + "_CHG";
+        String energy = id + "_CHE";
+        boolean rated = chopper.getEnergyRating() > 0.0;
+        List<String> inputs = rated ? List.of(vPole, vReturn, energy) : List.of(vPole, vReturn);
+        String energyLeft = rated ? "*" + step(number(chopper.getEnergyRating()) + "-u[3]") : "";
+        String pu = "(u[1]-u[2])/" + number(dcBaseVolts);
+        // Set and kept on functions of their own: the latch's rate within EMTP's expression's length.
+        String set = id + "_CHS";
+        String keep = id + "_CHK";
+        devices.add(function(set, set, inputs, 0.0, step(pu + "-" + number(chopper.getActivationVoltage())) + energyLeft));
+        devices.add(function(keep, keep, inputs, 0.0, step(pu + "-" + number(chopper.getDeactivationVoltage())) + energyLeft));
+        String latch = EmtpGridFormingControls.limitedIntegrator(devices, id + "_CHL", List.of(set, keep),
+                "(" + number(2.0 / timeStepSeconds) + ")*(u[1]-(1-u[1])*(1-u[2]))", "0", "1", 0.0);
+        devices.add(function(conducting, conducting, List.of(latch, duty), 0.0, "u[1]*u[2]"));
+        if (rated) {
+            // The power it burns, MW: its current's, the conducting share of its voltage over its resistance, times that voltage.
+            String power = id + "_CHW";
+            devices.add(function(power, power, List.of(conducting, vPole, vReturn), 0.0, "u[1]*(u[2]-u[3])*(u[2]-u[3])/" + resistance + "*1.0E-6"));
+            devices.add(integrator(energy, energy, power, 1.0, 0.0));
+        }
+        return conducting;
     }
 
     /** Whether {@code converter}'s DC chopper is across its DC terminal, on a current source of its own: an MMC's, its DC voltage read
@@ -1218,10 +1282,20 @@ final class EmtpVoltageSourceConverters {
      * the droop no longer held a DC section a station regulates alone (upstream's real-solver observations).
      */
     private static void activePowerError(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, AveragedVscInitialState initial,
-                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain, double timeStepSeconds) {
+                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain, double timeStepSeconds, ConverterPowerStep powerStep) {
         String id = sanitize(converter.getId());
         Optional<DcVoltageDroopLaw> law = DcVoltageDroopLaw.of(converter, initial);
         String target = id + "_PTGT";
+        // The setpoint: the load flow's, plus the run's step on it - at once, from the step after its instant, or along its ramp.
+        String setpoint = id + "_PSET";
+        String stepTerm = "";
+        if (powerStep != null) {
+            double start = NumericalAids.switchingInstant(powerStep.timeSeconds(), timeStepSeconds);
+            stepTerm = "+(" + number(powerStep.deltaPu()) + ")*" + (powerStep.isRamp()
+                    ? clamp01("(t-(" + number(start) + "))/" + number(powerStep.rampSeconds()))
+                    : step("t-(" + number(start) + ")"));
+        }
+        devices.add(function(setpoint, setpoint, List.of(p), initial.activePower(), number(initial.activePower()) + stepTerm + "+0*u[1]"));
         if (law.isPresent()) {
             String reduction = id + "_VR";
             List<String> terms = new ArrayList<>();
@@ -1230,10 +1304,10 @@ final class EmtpVoltageSourceConverters {
                         + number(segment.clamp(law.get().dcVoltage0())) + "))");
             }
             devices.add(function(reduction, reduction, List.of(vdc), 0.0, String.join("+", terms)));
-            devices.add(function(target, target, List.of(reduction), initial.activePower(), clampBetween(number(initial.activePower()) + "-u[1]",
+            devices.add(function(target, target, List.of(reduction, setpoint), initial.activePower(), clampBetween("u[2]-u[1]",
                     number(law.get().minPower()), number(law.get().maxPower()))));
         } else {
-            devices.add(function(target, target, List.of(p), initial.activePower(), number(initial.activePower()) + "+0*u[1]"));
+            devices.add(function(target, target, List.of(setpoint), initial.activePower(), "u[1]"));
         }
         if (!frt.hasActivePowerRecoveryRamp()) {
             devices.add(function(id + "_IDE", id + "_IDE", List.of(p, target), 0.0, "u[2]-u[1]"));
@@ -1264,12 +1338,23 @@ final class EmtpVoltageSourceConverters {
         return "0.5*((" + floored + ")+(" + high + ")-ABS((" + floored + ")-(" + high + ")))";
     }
 
-    /** The SRF PLL's PI on {@code input}, a q-axis voltage, its angle {@code theta = angle0 + omega t + int(Kp vq + Ki int vq)}. */
+    /** The SRF PLL's PI on {@code input}, a q-axis voltage, its angle {@code theta = angle0 + omega t + int(Kp vq + Ki int vq)} - frozen
+     * below its freezing voltage, if it has one, on the AC voltage the control measures, {@code <id>_VAC}: the frame at the synchronous
+     * speed, the integral held (IEC 61400-27-1's {@code uPLL2}, upstream's {@code 596a05cf}). */
     private static void pll(List<EmtpSynchronousMachines.Device> devices, String id, GridFollowingControl control, String input, String theta,
                             double angle0, double omega) {
-        devices.add(integrator(id + "_PLI", id + "_PLI", input, 1.0, 0.0));
-        devices.add(function(id + "_PLD", id + "_PLD", List.of(input, id + "_PLI"), 0.0, "(" + number(control.getPllProportionalGain()) + ")*u[1]+("
-                + number(control.getPllIntegralGain()) + ")*u[2]"));
+        String deviation = "(" + number(control.getPllProportionalGain()) + ")*u[1]+(" + number(control.getPllIntegralGain()) + ")*u[2]";
+        if (control.getPllFreezeVoltage() > 0.0) {
+            // Frozen below its voltage, on the AC voltage the control measures: the frame at the synchronous speed, the integral held.
+            String running = step("u[2]-" + number(control.getPllFreezeVoltage()));
+            devices.add(function(id + "_PLG", id + "_PLG", List.of(input, id + "_VAC"), 0.0, running + "*u[1]"));
+            devices.add(integrator(id + "_PLI", id + "_PLI", id + "_PLG", 1.0, 0.0));
+            devices.add(function(id + "_PLD", id + "_PLD", List.of(input, id + "_PLI", id + "_VAC"), 0.0,
+                    step("u[3]-" + number(control.getPllFreezeVoltage())) + "*(" + deviation + ")"));
+        } else {
+            devices.add(integrator(id + "_PLI", id + "_PLI", input, 1.0, 0.0));
+            devices.add(function(id + "_PLD", id + "_PLD", List.of(input, id + "_PLI"), 0.0, deviation));
+        }
         devices.add(integrator(id + "_PLA", id + "_PLA", id + "_PLD", 1.0, 0.0));
         devices.add(function(id + "_TH", theta, List.of(id + "_PLA"), angle0, "(" + number(angle0) + ")+(" + number(omega) + ")*t+u[1]"));
     }
