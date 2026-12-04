@@ -213,9 +213,9 @@ class EmtpBlackBoxTest {
                 "_cm_dll;VSC12_BBX;10;10;VSC12Ma,VSC12Mb,VSC12Mc,VSC12Va,VSC12Vb,VSC12Vc,VSC12Ia,VSC12Ib,VSC12Ic,", "VSC12Vdc,");
         // Blocked, it is told so; deblocked, through that input back to 0 (upstream's 3837a194) - refused to a black box that does not read
         // it, never told it was blocked.
-        EmtpNetlistWriter.write(vscBench("blackbox"), tempDir.resolve("blocked"), SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3)));
+        EmtpNetlistWriter.write(vscBench("transformers-blackbox"), tempDir.resolve("blocked"), SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3)));
         List<EmtEvent> deblocking = List.of(new ConverterBlocking("VSC1", 0.3), new ConverterDeblocking("VSC1", 0.4));
-        List<String> deblocked = Files.readAllLines(EmtpNetlistWriter.write(vscBench("blackbox"), tempDir.resolve("deblocked"), SETTINGS, deblocking),
+        List<String> deblocked = Files.readAllLines(EmtpNetlistWriter.write(vscBench("transformers-blackbox"), tempDir.resolve("deblocked"), SETTINGS, deblocking),
                 StandardCharsets.ISO_8859_1);
         assertThat(deblocked).as("the deblocked flag").anyMatch(line -> line.startsWith("_c_fu;VSC1_DEB;"));
         Network unaware = vscBench("blackbox");

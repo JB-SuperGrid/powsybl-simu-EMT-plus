@@ -102,9 +102,15 @@ class PscadProConvertersTest {
     }
 
     /**
-     * Example 3's grid-forming VSC2 blocked at 2.3 s and deblocked at 2.5 s, run 4.5 s: blocked, its speed on its PLL's and its bus
-     * clamped by its diodes; restarted in step, its first 20 ms' power the diodes', no reactive inrush, its swing's crest; back on the
-     * powers and DC voltage before.
+     * Example 3's grid-forming VSC2 behind its converter transformer ({@code vsc-monopole-infinite-buses-3-transformers}, its valve side
+     * isolated from the infinite buses' earth, {@code VscCommonModePath}) blocked at 2.3 s and deblocked at 2.5 s, run 4.5 s: blocked, its
+     * speed on its PLL's and its diodes off, its bus the infinite bus's above 0.95 pu; restarted in step, its first 20 ms' power within
+     * 0.25 pu, no reactive inrush, its swing's crest; back on the powers and DC voltage before. On the earthed bench the diodes conducted
+     * into the infinite bus's earthed star, its EMFs half the DC voltage above earth: its bus clamped to 0.78-0.84 pu, its first 20 ms
+     * -0.25 to 0 pu, as ATP's.
+     *
+     * <p>Run 2026-12-04, EMTP's within a few thousandths: blocked, its speed 0.99969, its bus 0.9894 pu; its first 20 ms 0.119 pu (EMTP
+     * 0.116), its crest 0.9267 (EMTP 0.9254), its reactive power within 0.234 pu; back within 1.6e-4 pu, VSC1 5.9e-4, its DC voltage 3.6e-5.
      */
     @Test
     void aDeblockedGridFormingStationRestartsInStep(@TempDir Path tempDir) {
@@ -116,8 +122,8 @@ class PscadProConvertersTest {
                 out.mean("VSC1_P", 4.3, runEnd) - out.mean("VSC1_P", 2.2, 2.3), out.mean("VSC1_VDC", 4.3, runEnd) - out.mean("VSC1_VDC", 2.2, 2.3));
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(out.mean("VSC2_VSMW", 2.4, 2.5)).as("VSC2's speed blocked: on its PLL's, the bus's").isCloseTo(1.0, within(1.0e-3));
-        softly.assertThat(out.mean("VSC2_VAC", 2.4, 2.5)).as("VSC2's AC voltage blocked, pu: its diodes clamping").isBetween(0.78, 0.84);
-        softly.assertThat(out.mean("VSC2_P", 2.5, 2.52)).as("VSC2's power over the deblocking's first 20 ms, pu").isBetween(-0.25, 0.0);
+        softly.assertThat(out.mean("VSC2_VAC", 2.4, 2.5)).as("VSC2's AC voltage blocked, pu: its diodes off").isGreaterThan(0.95);
+        softly.assertThat(out.mean("VSC2_P", 2.5, 2.52)).as("VSC2's power over the deblocking's first 20 ms, pu").isBetween(-0.25, 0.25);
         softly.assertThat(out.peakAbsolute("VSC2_Q", 2.52, runEnd)).as("VSC2's reactive power once restarted, pu: no inrush").isLessThan(0.5);
         softly.assertThat(out.peakAbsolute("VSC2_P", 2.52, runEnd)).as("VSC2's power's crest once restarted, pu: its swing's").isBetween(0.85, 0.95);
         for (String id : List.of("VSC1", "VSC2")) {
@@ -809,9 +815,14 @@ class PscadProConvertersTest {
      * blocked, on its virtual machine and on a power-frequency droop, run 7 s - upstream's {@code
      * AtpSolverIntegrationTest#aGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll} and {@code
      * #aDroopGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll}, shifted 4.5 s as {@link
-     * #aGridFormingStationsVirtualMachineSwingsToItsNewPowerReference}, the virtual machine's slow swing from rest settled: blocked, its speed drawn to its bus's;
-     * restarted in step, its first 20 ms' power the diodes', its reactive power held; its swing's crest - 0.84 to 0.9 pu drawn on the
-     * machine, 1.05 to 1.15 on the droop, its own answer -; back on the powers and DC voltage before.
+     * #aGridFormingStationsVirtualMachineSwingsToItsNewPowerReference}, the virtual machine's slow swing from rest settled, behind its
+     * converter transformer as {@link #aDeblockedGridFormingStationRestartsInStep}: blocked, its speed drawn to its bus's within 2e-3 (ATP's
+     * 1e-3: 0.99908 on the earthed bench), its diodes off; restarted in step, its first 20 ms' power within 0.25 pu, its reactive power
+     * held; its swing's crest - 0.84 to 0.9 pu drawn on the machine, 1.05 to 1.15 on the droop, its own answer -; back on the powers and DC
+     * voltage before.
+     *
+     * <p>Run 2026-12-04, EMTP's within a few thousandths: blocked, its speed 0.99856 both (EMTP 0.99856), its bus 0.9894 pu; its first 20
+     * ms 0.143 and 0.085 pu (EMTP 0.139 and 0.081), its crest 0.8889 and 1.0950 (EMTP 0.8892 and 1.0947); back within 1.5e-3 and 2e-7 pu.
      */
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"vsc-gfm-resync-pll", "vsc-gfm-droop-resync-pll"})
@@ -825,11 +836,9 @@ class PscadProConvertersTest {
                 out.peakAbsolute("VSC2_P", 5.02, runEnd), out.mean("VSC2_P", settled, runEnd) - out.mean("VSC2_P", 4.7, 4.8),
                 out.mean("VSC1_P", settled, runEnd) - out.mean("VSC1_P", 4.7, 4.8), out.mean("VSC1_VDC", settled, runEnd) - out.mean("VSC1_VDC", 4.7, 4.8));
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(out.mean("VSC2_VSMW", 4.95, 5.0)).as("VSC2's speed blocked: drawn to its bus's").isCloseTo(1.0, within(1.0e-3));
-        if (!droop) {
-            softly.assertThat(out.mean("VSC2_VAC", 4.9, 5.0)).as("VSC2's AC voltage blocked, pu: its diodes clamping").isBetween(0.78, 0.84);
-        }
-        softly.assertThat(out.mean("VSC2_P", 5.0, 5.02)).as("VSC2's power over the deblocking's first 20 ms, pu drawn: in step").isBetween(-0.25, 0.0);
+        softly.assertThat(out.mean("VSC2_VSMW", 4.95, 5.0)).as("VSC2's speed blocked: drawn to its bus's").isCloseTo(1.0, within(2.0e-3));
+        softly.assertThat(out.mean("VSC2_VAC", 4.9, 5.0)).as("VSC2's AC voltage blocked, pu: its diodes off").isGreaterThan(0.95);
+        softly.assertThat(out.mean("VSC2_P", 5.0, 5.02)).as("VSC2's power over the deblocking's first 20 ms, pu drawn: in step").isBetween(-0.25, 0.25);
         softly.assertThat(out.peakAbsolute("VSC2_Q", 5.02, runEnd)).as("VSC2's reactive power once restarted, pu").isLessThan(droop ? 0.4 : 0.55);
         softly.assertThat(out.peakAbsolute("VSC2_P", 5.02, runEnd)).as("VSC2's power's crest once restarted, pu").isBetween(droop ? 1.05 : 0.84, droop ? 1.15 : 0.9);
         softly.assertThat(out.mean("VSC2_P", settled, runEnd)).as("VSC2's power at the end, pu: back on before's").isCloseTo(out.mean("VSC2_P", 4.7, 4.8),

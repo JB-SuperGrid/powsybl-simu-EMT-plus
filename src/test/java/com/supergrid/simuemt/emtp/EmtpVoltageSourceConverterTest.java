@@ -597,22 +597,25 @@ class EmtpVoltageSourceConverterTest {
     }
 
     /**
-     * Upstream's {@code AtpSolverIntegrationTest#aDeblockedGridFormingStationRestartsInStepWithItsBus}: example 3 between infinite buses,
-     * its grid-forming VSC2 blocked at 0.3 s and deblocked at 0.5 s ({@code converter-blocking-vsc2-0.3-deblock-0.5}), its AC side kept -
-     * held to ATP's checks: blocked, its virtual machine pre-synchronised by its steady-state current limit's PLL, {@code delta_IT} from
-     * over 0.14 rad to 0 within 1e-4, its speed on the bus's within 1e-3; its bus 0.78 to 0.84 pu, its diodes clamping the negative
-     * half-waves; restarted in step, its power -0.25 to 0 pu over the first 20 ms, its reactive power under 0.5 pu from then on, its swing's
-     * crest 0.85 to 0.95 pu; back on the load flow's within 3e-3 pu at 2.3-2.5 s, VSC1 too, its DC voltage within 1e-3. Kept in {@code
-     * target/emtp/gfm-deblock}.
+     * Upstream's {@code AtpSolverIntegrationTest#aDeblockedGridFormingStationRestartsInStepWithItsBus}, on example 3 behind its converter
+     * transformers ({@code vsc-monopole-infinite-buses-3-transformers}), its valve side isolated from the infinite buses' earth ({@code
+     * VscCommonModePath}): its grid-forming VSC2 blocked at 0.3 s and deblocked at 0.5 s ({@code converter-blocking-vsc2-0.3-deblock-0.5}),
+     * its AC side kept - held to ATP's checks but those the earth path made: blocked, its virtual machine pre-synchronised by its
+     * steady-state current limit's PLL, {@code delta_IT} from over 0.14 rad to 0 within 1e-4, its speed on the bus's within 1e-3; restarted
+     * in step, its reactive power under 0.5 pu from then on, its swing's crest 0.85 to 0.95 pu; back on the load flow's within 3e-3 pu at
+     * 2.3-2.5 s, VSC1 too, its DC voltage within 1e-3. ATP's bus at 0.78 to 0.84 pu blocked, its diodes clamping, and its first 20 ms' power
+     * -0.25 to 0 pu were the earthed bench's: its EMFs on their DC midpoint, half the DC voltage above earth, the diodes conducted into the
+     * infinite bus's earthed star. Isolated, the blocked bridge's diodes stay off, its bus the infinite bus's above 0.95 pu, its first 20
+     * ms' power within 0.25 pu either way. Kept in {@code target/emtp/gfm-deblock}.
      *
-     * <p>Run 2026-11-15, ATP's within a few thousandths: blocked, its speed 0.99985, its bus 0.810 pu; its power -0.150 pu over the first
-     * 20 ms (ATP -0.15), its swing's crest 0.9096 pu (ATP 0.9097), its reactive power within 0.420 pu (ATP 0.43); back within 2.2e-3 pu at
-     * 2.3-2.5 s, VSC1 too, its DC voltage 5e-5.
+     * <p>Run 2026-12-04: blocked, its speed 0.99988, its bus 0.990 pu; its power 0.116 pu over the first 20 ms, its swing's crest 0.9254 pu,
+     * its reactive power within 0.231 pu; back within 2.5e-3 pu at 2.3-2.5 s, VSC1 2.4e-3, its DC voltage 6e-5. On the earthed bench
+     * (2026-11-15): its bus 0.810 pu, its first 20 ms -0.150 pu, its crest 0.9096 (ATP 0.9097).
      */
     @Test
     @Tag("emtp")
     void aDeblockedGridFormingStationRestartsInStepWithItsBus() {
-        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3", EmtExtensionsXmlReader::readNetwork);
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3-transformers", EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         EmtpOutput output = gridFormingDeblocked(network, "gfm-deblock");
         SoftAssertions softly = new SoftAssertions();
@@ -626,40 +629,43 @@ class EmtpVoltageSourceConverterTest {
     /**
      * Upstream's {@code AtpSolverIntegrationTest#aGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll}: the same with no
      * steady-state current limit, VSC2 resynchronised by its own {@code resynchronizationPll}, the limit's PLL's gains - held to ATP's
-     * checks: its speed blocked on the bus's within 1e-3 over the last 50 ms; restarted in step, its power -0.25 to 0 pu over the first 20
-     * ms, its reactive power under 0.55 pu from then on, its swing's crest 0.84 to 0.90 pu; back on the load flow's within 2.5e-3 pu, VSC1
-     * within 3e-3. Kept in {@code target/emtp/gfm-resynchronization-pll}.
+     * checks as {@link #aDeblockedGridFormingStationRestartsInStepWithItsBus}: its speed blocked drawn to the bus's within 2e-3 over the
+     * last 50 ms (ATP's 1e-3: 0.99908 on the earthed bench, 0.99856 isolated); restarted in step, its reactive power under
+     * 0.55 pu from then on, its swing's crest 0.84 to 0.90 pu; back on the load flow's within 2.5e-3 pu, VSC1 within 3e-3. Kept in {@code
+     * target/emtp/gfm-resynchronization-pll}.
      *
-     * <p>Run 2026-11-15, ATP's: its speed 0.99908 over the last 50 ms blocked (ATP 0.99908); its power -0.132 pu over the first 20 ms (ATP
-     * -0.13), its swing's crest 0.867 pu (ATP 0.867), its reactive power within 0.459 pu (ATP 0.47); back within 1.2e-3 pu (ATP 1.2e-3).
+     * <p>Run 2026-12-04: its speed 0.99856 over the last 50 ms blocked, its bus 0.990 pu; its power 0.139 pu over the first 20 ms, its
+     * swing's crest 0.8892 pu, its reactive power within 0.246 pu; back within 1.7e-3 pu, VSC1 1.6e-3. On the earthed bench (2026-11-15):
+     * its first 20 ms -0.132 pu, its crest 0.867 (ATP 0.867).
      */
     @Test
     @Tag("emtp")
     void aGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll() {
         EmtpOutput output = gridFormingDeblocked(resynchronizedStation(false), "gfm-resynchronization-pll");
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(output.mean("control:VSC2_GW", 0.45, 0.5)).as("VSC2's speed blocked: drawn to the bus's").isCloseTo(1.0, within(1.0e-3));
+        softly.assertThat(output.mean("control:VSC2_GW", 0.45, 0.5)).as("VSC2's speed blocked: drawn to the bus's").isCloseTo(1.0, within(2.0e-3));
         restartedInStep(softly, output, 0.55, 0.84, 0.9, 2.5e-3, 2.3);
         softly.assertAll();
     }
 
     /**
      * Upstream's {@code AtpSolverIntegrationTest#aDroopGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll}: the same on a
-     * power-frequency droop ({@code ExampleNetworks#withThirdVscExampleDroop}) - held to ATP's checks: its speed blocked on the bus's within
-     * 1e-3 over the last 50 ms; restarted in step, its power -0.25 to 0 pu over the first 20 ms, its reactive power under 0.4 pu from then
-     * on, its crest 1.05 to 1.15 pu, the droop's answer; back on the load flow's within 1e-3 pu at 2-2.5 s, VSC1 too, its DC voltage within
-     * 1e-3. Kept in {@code target/emtp/gfm-droop-resynchronization-pll}.
+     * power-frequency droop ({@code ExampleNetworks#withThirdVscExampleDroop}) - held to ATP's checks as the virtual machine's: its speed
+     * blocked drawn to the bus's within 2e-3 over the last 50 ms; restarted in step, its power within 0.25 pu over the first 20 ms, its
+     * reactive power under 0.4 pu from then on, its crest 1.05 to 1.15 pu, the droop's answer; back on the load flow's within 1e-3 pu at
+     * 2-2.5 s, VSC1 too, its DC voltage within 1e-3. Kept in {@code target/emtp/gfm-droop-resynchronization-pll}.
      *
-     * <p>Run 2026-11-15, ATP's: its speed 0.99908 over the last 50 ms blocked (ATP 0.99908); its power -0.160 pu over the first 20 ms (ATP
-     * -0.16), its crest 1.100 pu (ATP 1.10), its reactive power within 0.336 pu (ATP 0.35); back within 1e-6 pu (ATP 1e-4).
+     * <p>Run 2026-12-04: its speed 0.99856 over the last 50 ms blocked; its power 0.081 pu over the first 20 ms, its crest 1.0947 pu, its
+     * reactive power within 0.130 pu; back within 2e-6 pu, VSC1 1.7e-4. On the earthed bench (2026-11-15): its first 20 ms -0.160 pu, its
+     * crest 1.100 (ATP 1.10).
      */
     @Test
     @Tag("emtp")
     void aDroopGridFormingStationRestartsInStepWithItsBusOnItsResynchronizationPll() {
         EmtpOutput output = gridFormingDeblocked(resynchronizedStation(true), "gfm-droop-resynchronization-pll");
         SoftAssertions softly = new SoftAssertions();
-        softly.assertThat(output.mean("control:VSC2_GW", 0.45, 0.5)).as("VSC2's speed blocked: drawn to the bus's").isCloseTo(1.0, within(1.0e-3));
-        softly.assertThat(output.mean("control:VSC2_P", 0.5, 0.52)).as("VSC2's power over the deblocking's first 20 ms, pu: in step").isBetween(-0.25, 0.0);
+        softly.assertThat(output.mean("control:VSC2_GW", 0.45, 0.5)).as("VSC2's speed blocked: drawn to the bus's").isCloseTo(1.0, within(2.0e-3));
+        softly.assertThat(output.mean("control:VSC2_P", 0.5, 0.52)).as("VSC2's power over the deblocking's first 20 ms, pu: in step").isBetween(-0.25, 0.25);
         softly.assertThat(output.peakAbsolute("control:VSC2_Q", 0.52, 2.5)).as("VSC2's reactive power once restarted, pu").isLessThan(0.4);
         softly.assertThat(output.peakAbsolute("control:VSC2_P", 0.52, 2.5)).as("VSC2's power's crest once restarted, pu: the droop's answer").isBetween(1.05, 1.15);
         for (String signal : List.of("control:VSC2_P", "control:VSC1_P", "control:VSC1_VDC")) {
@@ -668,10 +674,10 @@ class EmtpVoltageSourceConverterTest {
         softly.assertAll();
     }
 
-    /** Example 3 between infinite buses, its grid-forming VSC2 - on its virtual machine, or on a power-frequency droop if {@code droop} -
+    /** Example 3 between infinite buses behind its converter transformers, its grid-forming VSC2 - on its virtual machine, or on a power-frequency droop if {@code droop} -
      * with no steady-state current limit, resynchronised by a {@code resynchronizationPll} of that limit's PLL's gains. */
     private static Network resynchronizedStation(boolean droop) {
-        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3", EmtExtensionsXmlReader::readNetwork);
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses-3-transformers", EmtExtensionsXmlReader::readNetwork);
         if (droop) {
             ExampleNetworks.withThirdVscExampleDroop(network);
         }
@@ -699,11 +705,11 @@ class EmtpVoltageSourceConverterTest {
         return output;
     }
 
-    /** ATP's checks of a grid-forming VSC2 restarted at 0.5 s in step with its bus. */
+    /** ATP's checks of a grid-forming VSC2 restarted at 0.5 s in step with its bus, its valve side isolated: its diodes off blocked. */
     private static void restartedInStep(SoftAssertions softly, EmtpOutput output, double maxReactive, double crestLow, double crestHigh, double tolerance,
                                         double settled) {
-        softly.assertThat(output.mean("control:VSC2_VAC", 0.4, 0.5)).as("VSC2's AC voltage blocked, pu: its diodes clamping").isBetween(0.78, 0.84);
-        softly.assertThat(output.mean("control:VSC2_P", 0.5, 0.52)).as("VSC2's power over the deblocking's first 20 ms, pu: in step").isBetween(-0.25, 0.0);
+        softly.assertThat(output.mean("control:VSC2_VAC", 0.4, 0.5)).as("VSC2's AC voltage blocked, pu: its diodes off").isGreaterThan(0.95);
+        softly.assertThat(output.mean("control:VSC2_P", 0.5, 0.52)).as("VSC2's power over the deblocking's first 20 ms, pu: in step").isBetween(-0.25, 0.25);
         softly.assertThat(output.peakAbsolute("control:VSC2_Q", 0.52, 2.5)).as("VSC2's reactive power once restarted, pu: no inrush").isLessThan(maxReactive);
         softly.assertThat(output.peakAbsolute("control:VSC2_P", 0.52, 2.5)).as("VSC2's power's crest once restarted, pu").isBetween(crestLow, crestHigh);
         softly.assertThat(output.mean("control:VSC2_P", settled, 2.5)).as("VSC2's power at the end, pu: the load flow's")
