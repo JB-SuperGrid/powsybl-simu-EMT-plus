@@ -50,6 +50,7 @@ import com.powsybl.simuemt.extensions.event.BreakerAction;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.ConverterDeblocking;
+import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
 import com.powsybl.simuemt.extensions.event.DcFault;
 import com.powsybl.simuemt.extensions.event.DcSwitchOperation;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
@@ -188,6 +189,10 @@ public final class EmtpNetlistWriter {
                 } else if (network.getGenerator(deblocking.converterId()) != null) {
                     refused.add("wind turbine '" + deblocking.converterId() + "' is deblocked: a WT4B's restart is not simulated");
                 }
+                continue;
+            }
+            if (event instanceof ConverterPowerStep converterStep) {
+                refused.addAll(EmtpVoltageSourceConverters.unsupportedPowerStepReasons(network, converterStep, events));
                 continue;
             }
             if (event instanceof PowerReferenceStep step) {
@@ -368,8 +373,10 @@ public final class EmtpNetlistWriter {
                     .mapToDouble(e -> ((ConverterBlocking) e).timeSeconds()).findFirst().orElse(Double.NaN);
             double deblocking = events.stream().filter(e -> e instanceof ConverterDeblocking d && d.converterId().equals(converter.getId()))
                     .mapToDouble(e -> ((ConverterDeblocking) e).timeSeconds()).findFirst().orElse(Double.NaN);
+            ConverterPowerStep powerStep = events.stream().filter(e -> e instanceof ConverterPowerStep s && s.converterId().equals(converter.getId()))
+                    .map(ConverterPowerStep.class::cast).findFirst().orElse(null);
             for (EmtpSynchronousMachines.Device device : EmtpVoltageSourceConverters.converter(converter, phaseNodes(bus.getId()),
-                    VectorGroupOffsets.of(network).degrees(bus), settings, blocking, deblocking)) {
+                    VectorGroupOffsets.of(network).degrees(bus), settings, blocking, deblocking, powerStep)) {
                 devices.addBlock(device.part(), device.lines());
             }
         }

@@ -112,6 +112,33 @@ class EmtpVoltageSourceConverterTest {
         assertThat(lines).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
     }
 
+    /**
+     * InterOPERA's onshore converters ({@code interopera-3t}): their PLL frozen below 0.5 pu on their measured AC voltage - the integral's
+     * input and the speed's deviation gated by it -, their dynamic braking system's share from its deactivation voltage, 1.03 pu, times
+     * its latch, set above 1.05 pu, the energy it burns integrated against its 2000 MJ - an MMC's, across its DC terminal -; its power
+     * recorded, pu of the converter's rating.
+     */
+    @Test
+    void writesAFrozenPllAndALatchedDynamicBrakingSystem(@TempDir Path tempDir) throws IOException {
+        Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
+                ExampleNetworks.resource("/interopera-3t-extensions.xml"));
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY)),
+                StandardCharsets.ISO_8859_1);
+
+        assertThat(lines).contains("_c_fu;CNWP_PLG;3;3;CNWP_PLG,CNWP_BE2,CNWP_VAC,", "_c_fu;CNWP_PLD;4;4;CNWP_PLD,CNWP_BE2,CNWP_PLI,CNWP_VAC,",
+                "_c_fu;CNWP_CHG;3;3;CNWP_CHG,CNWP_CHLY,CNWP_DCH,", "_c_fu;CNWP_CHW;4;4;CNWP_CHW,CNWP_CHG,CNWP_VDP,CNWP_VDR,");
+        assertThat(lines).anyMatch(line -> line.startsWith("_c_fs;CNWP_PLI;2;2;CNWP_PLI,CNWP_PLG,"))
+                .anyMatch(line -> line.startsWith("_c_fs;CNWP_CHE;2;2;CNWP_CHE,CNWP_CHW,"))
+                .anyMatch(line -> line.startsWith("_c_fu;CNWP_PCHOP;4;4;CNWP_PCHOP,CNWP_CHG,CNWP_VDP,CNWP_VDR,"))
+                .anyMatch(line -> line.contains("0.5*(1+SIGN(u[2]-0.5000000000000000))*u[1]"));
+        // An MMC's, across its DC terminal, on its own current source.
+        assertThat(lines).contains("_c_fu;CNWP_ICH;4;4;CNWP_ICH,CNWP_CHG,CNWP_VDP,CNWP_VDR,");
+        // CNEP, offshore and grid-forming, neither.
+        assertThat(lines).noneMatch(line -> line.startsWith("_c_fu;CNEP_PLG;") || line.startsWith("_c_fu;CNEP_CHG;"));
+        assertThat(lines).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
+    }
+
     /** An MMC's chopper across its DC terminal (PROMOTioN's A1 and B1): its current source from its DC terminal's node to its return's,
      * between ties of its own, its RC across it, its current {@code -d u / R} on its terminal's voltage - no term of the MMC's DC current. */
     @Test
