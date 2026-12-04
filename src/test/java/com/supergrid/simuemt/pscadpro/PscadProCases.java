@@ -362,7 +362,7 @@ public final class PscadProCases {
                         Kind.FROM_REST),
                 converters("cigre-b4-fault-b1", () -> preprocessed("cigre-b4", false, false), new BusFault("F", "BAB1", "ABC", true, 1.0, 2.5, 2.6,
                         FaultClearing.AT_CURRENT_ZERO)),
-                converters("vsc-deblocked", () -> preprocessed("vsc-monopole-infinite-buses-3", false, false), new ConverterBlocking("VSC2", 2.3),
+                converters("vsc-deblocked", () -> preprocessed("vsc-monopole-infinite-buses-3-transformers", false, false), new ConverterBlocking("VSC2", 2.3),
                         new ConverterDeblocking("VSC2", 2.5)),
                 converters("dc-fault-blocked", () -> preprocessed("vsc-three-terminal-all-droop", true, false), new DcFault("FDC", "DC3P", 0.0, 2.3, 12.0),
                         new ConverterBlocking("VSC1", 2.302), new ConverterBlocking("VSC2", 2.302), new ConverterBlocking("VSC3", 2.302)),
@@ -580,11 +580,11 @@ public final class PscadProCases {
 
     /** Example 4's MMC grid with its DC breaker, its stations protected, VSC3 with an active power recovery ramp of 2 pu/s, as upstream's
      * restart after a DC fault has it. */
-    /** Example 3 between infinite buses, its grid-forming VSC2 - on its virtual machine, or on a power-frequency droop if {@code droop} -
+    /** Example 3 between infinite buses behind its converter transformers, its grid-forming VSC2 - on its virtual machine, or on a power-frequency droop if {@code droop} -
      * with no steady-state current limit, resynchronised by a {@code resynchronizationPll} of that limit's PLL's gains: upstream's {@code
      * AtpSolverIntegrationTest#resynchronizedStation}. */
     private static Network resynchronized(boolean droop) {
-        Network network = bench("vsc-monopole-infinite-buses-3");
+        Network network = bench("vsc-monopole-infinite-buses-3-transformers");
         if (droop) {
             ExampleNetworks.withThirdVscExampleDroop(network);
         }
