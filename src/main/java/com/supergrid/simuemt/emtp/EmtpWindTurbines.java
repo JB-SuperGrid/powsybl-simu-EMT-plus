@@ -45,7 +45,9 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.step;
  * </ul>
  * Dynawo's discrete logic continuous, as {@link Wt4bLogic} writes it: the time since the last dip ended, reset while one lasts; each hold 1
  * while it is under its duration. Blocked ({@code ConverterBlocking} on its generator): the injector's currents times a flag stepping to 0
- * at its instant, and a breaker between its bus and its meter letting go of each phase at its current's first zero - for good.
+ * at its instant, and a breaker between its bus and its meter letting go of each phase at its current's first zero, or under 1 A, behind
+ * a forcing switch from the bus opened half a period on whatever its current, a resistance across it - for good (upstream's {@link
+ * Wt4bLogic#BLOCKING_BREAKER_FORCING_PERIODS}).
  *
  * <p>REEC_A's power factor, reactive power and voltage controls, as upstream's backends write them: with {@code PfFlag}, the reactive
  * power reference the active power through {@code tpREEC} times the power factor angle's tangent; with {@code VFlag}, the voltage
@@ -163,8 +165,15 @@ final class EmtpWindTurbines {
                 String meterBus = node;
                 if (!Double.isNaN(blockingSeconds)) {
                     meterBus = n("B" + phase);
-                    devices.add(element("_Sw0", n("BRK" + phase), List.of(node, meterBus), "-1," + number(NumericalAids.switchingInstant(blockingSeconds, dt))
-                            + ",0,0,0,,1,.1,.001,5,"));
+                    // From the bus, its forcing switch, opened half a period on whatever its current, a resistance across it; then its breaker
+                    // proper, at its current's first zero or under the margin (Wt4bLogic#BLOCKING_BREAKER_FORCING_PERIODS).
+                    String forcing = n("F" + phase);
+                    double forcingSeconds = Wt4bLogic.blockingBreakerForcingSeconds(blockingSeconds, settings.nominalFrequencyHz());
+                    devices.add(element("_Sw0", n("BRF" + phase), List.of(node, forcing), "-1," + number(NumericalAids.switchingInstant(forcingSeconds, dt))
+                            + ",1000000000,0,0,,1,.1,.001,5,"));
+                    devices.add(element("_RLC", n("BRR" + phase), List.of(node, forcing), number(Wt4bLogic.blockingBreakerOhms(initial)) + ",0,0,0,0,"));
+                    devices.add(element("_Sw0", n("BRK" + phase), List.of(forcing, meterBus), "-1," + number(NumericalAids.switchingInstant(blockingSeconds, dt))
+                            + "," + number(Wt4bLogic.BLOCKING_BREAKER_CURRENT_MARGIN_AMPERES) + ",0,0,,1,.1,.001,5,"));
                     // Its bus's RC to earth, from the start, as every upstream backend writes it (NumericalAids#WIND_TURBINE_BUS_SNUBBER_F): its
                     // breaker let go, the bus may be held by nothing but a transformer's winding.
                     devices.add(element("_RLC", n("SNB" + phase), List.of(node), number(NumericalAids.WIND_TURBINE_BUS_SNUBBER_OHM) + ",0,"
