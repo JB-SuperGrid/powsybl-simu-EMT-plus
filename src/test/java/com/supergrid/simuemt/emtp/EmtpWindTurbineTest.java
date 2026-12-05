@@ -43,12 +43,14 @@ class EmtpWindTurbineTest {
     private static final double TIME_STEP = 20.0e-6;
 
     /** The park on upstream's bench: its meter, its coupling, its PLL, REGC_A's currents recorded; blocked, its breaker at its current's zero
-     * and its bus's RC to earth, upstream's, from the start. */
+     * or under 1 A behind its forcing switch and its resistance (upstream's Wt4bLogic#BLOCKING_BREAKER_FORCING_PERIODS), and its bus's RC
+     * to earth, upstream's, from the start. */
     @Test
     void writesAWt4bWindPark(@TempDir Path tempDir) throws IOException {
         List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
                 List.of(new ConverterBlocking("WT1", 0.05))), StandardCharsets.ISO_8859_1);
-        assertThat(lines).contains("_Sw0;WT1_BRKa;2;2;B3a,WT1_Ba,", "_cV;WT1_METa;6;6;WT1_Xa,WT1_Ba,WT1_ZERO,WT1_MVa,WT1_IMa,WT1_MPa,",
+        assertThat(lines).contains("_Sw0;WT1_BRFa;2;2;B3a,WT1_Fa,", "_RLC;WT1_BRRa;2;2;B3a,WT1_Fa,", "_Sw0;WT1_BRKa;2;2;WT1_Fa,WT1_Ba,",
+                "_cV;WT1_METa;6;6;WT1_Xa,WT1_Ba,WT1_ZERO,WT1_MVa,WT1_IMa,WT1_MPa,",
                 "_RLC;WT1_LCa;2;2;WT1_Ka,WT1_Xa,");
         int snubber = lines.indexOf("_RLC;WT1_SNBa;1;1;B3a,");
         assertThat(snubber).as("phase a's RC to earth").isNotNegative();

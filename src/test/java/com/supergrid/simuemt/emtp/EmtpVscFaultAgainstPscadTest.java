@@ -43,6 +43,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.DoubleFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Supplier;
@@ -465,26 +466,27 @@ public class EmtpVscFaultAgainstPscadTest {
      * InterOPERA's offshore positive pole tripped - CNEP and its two parks WNEP1 and WNEP2 blocked, as upstream's {@code
      * InterOperaScenarioTest}: the onshore droops take the pole down to their 450 kV floor. As {@link
      * #interoperasPositivePoleRidesThroughAFaultAtNwInEmtpAsInPscadProfessional}, by 20 ms windows, the 450 ms after the trip all held as
-     * its transient, within 1e-2 pu; but CNEP's AC voltage, its island dead: what is left on it decays apart, EMTP's 0.026 pu and PSCAD's
-     * 0.169 from 30 to 50 ms after the trip, both under 0.01 300 ms on - not the DC grid's answer, but the blocked parks'.
+     * its transient, within 1e-2 pu; CNEP's AC voltage too, its dead island's, but over the window it collapses in, 10 to 30 ms after the
+     * trip, a few milliseconds apart worth 0.12 pu of its mean.
      *
-     * <p>Why (probed 2026-12-05): CNEP's blocked bridge stops conducting some 5 ms after the trip; what holds the island then is the parks.
-     * A blocked WT4B's EMF follows its terminal's voltage, a voltage source all the same, which upstream takes off its bus with a breaker
-     * opening each phase at its current's first zero (Wt4bLogic). WNEP1's pole b lets go 10 ms on, in both solvers; poles a and c are left
-     * with a DC current, +-260 A decaying over 0.5 s, that never crosses zero: they stay closed for good, the parks' EMFs on the island
-     * through two phases, and each solver answers that loop its own way. The two solvers' netlists edited to open the parks' breakers at
-     * their order instead, the island dies alike, 0.0021 pu in EMTP and 0.0010 in PSCAD from 30 to 50 ms; but cutting the parks' kiloamperes
-     * at the order drives them into their buses' 6.67 kohm RC, -1.3 MV on the 66 kV bus for a step in EMTP, -0.25 MV in PSCAD - the
-     * chopped winding current upstream's NumericalAids#WIND_TURBINE_BUS_SNUBBER_F warns stalled Xyce. Upstream's breaker kept for now.
+     * <p>The island dies with its parks' breakers (upstream's Wt4bLogic#BLOCKING_BREAKER_FORCING_PERIODS). At each pole's first current
+     * zero alone, WNEP1's pole b let go 10 ms on, poles a and c were left with a DC current, +-260 A decaying over 0.5 s, that never
+     * crossed zero: closed for good, they kept the parks' EMFs - a blocked WT4B's follows its terminal's voltage - on the island, and each
+     * solver answered that loop its own way, 0.026 pu in EMTP and 0.169 in PSCAD from 30 to 50 ms (2026-12-05). Opened at the order
+     * instead, the parks' kiloamperes chopped into their buses' RC put -1.3 MV on the 66 kV bus for a step. Forced half a period on into a
+     * resistance, the poles still closed let go as their current dies, and the island with them.
      *
-     * <p>Run 2026-12-04: settled within 1.4e-5 pu; the onshore converters and the DC nodes within 3.9e-4 (CSWP's power); CNEP's power
-     * 6.8e-3 over the window it is blocked in, its reactive power 2.7e-3, the island's discharge again.
+     * <p>Run 2026-12-05: settled within 1.4e-5 pu; the onshore converters and the DC nodes within 1.3e-3 (CSWP's power); CNEP's power
+     * 6.0e-3 over the window it is blocked in, its reactive power 2.7e-3; CNEP's AC voltage 1.109 and 1.106 pu over the trip's window,
+     * 0.693 and 0.817 over the collapse's, 0.029 and 0.039 from 30 to 50 ms - 9.9e-3 apart, the closest to its 1e-2 -, under 1e-4 from
+     * 70 ms on.
      */
     @Test
     void interoperasOffshorePositivePoleTripsInEmtpAsInPscadProfessional() throws IOException {
+        // CNEP's AC voltage held but over the window it collapses in, the one starting 10 ms after the trip.
         compare(() -> interOpera(true), start -> List.of(new ConverterBlocking("CNEP", start), new ConverterBlocking("WNEP1", start),
-                new ConverterBlocking("WNEP2", start)), interOperaChannels(true).stream().filter(c -> !c.label().equals("CNEP_VAC")).toList(),
-                "interopera-trip-cnep", 20.0e-3, 1.0e-4, 1.0e-2, false, 2.2, PscadSwitching.INTERPOLATED);
+                new ConverterBlocking("WNEP2", start)), interOperaChannels(true), "interopera-trip-cnep", 20.0e-3, 1.0e-4, 1.0e-2, false, 2.2,
+                PscadSwitching.INTERPOLATED, TIME_STEP, Map.of("CNEP_VAC", new double[] {0.005, 0.025}));
     }
 
     /**
@@ -552,6 +554,14 @@ public class EmtpVscFaultAgainstPscadTest {
     public static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
                                 double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
                                 PscadSwitching switching, double emtpTimeStep) throws IOException {
+        compare(bench, events, channels, name, window, settledTolerance, transientTolerance, settlesAfter, pscadShift, switching, emtpTimeStep, Map.of());
+    }
+
+    /** The same, each channel of {@code unheld} written but not held over the windows starting from its first to its second instant after
+     * the fault, in seconds. */
+    static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
+                        double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
+                        PscadSwitching switching, double emtpTimeStep, Map<String, double[]> unheld) throws IOException {
         EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench.get(), Path.of("target", "emtp", name),
                 new EmtpSimulationSettings(emtpTimeStep, EMTP_FAULT + 0.45, FREQUENCY), events.apply(EMTP_FAULT)), EmtpSettings.defaults()).output();
         double pscadFault = EMTP_FAULT + pscadShift;
@@ -573,7 +583,10 @@ public class EmtpVscFaultAgainstPscadTest {
                     double p = pscad.mean(channel.pscad(), t + pscadShift, t + window + pscadShift) / channel.base();
                     line.append(String.format(Locale.ROOT, ",%.5f,%.5f", e, p));
                     double[] worst = settled ? worstSettled : worstTransient;
-                    worst[k] = Math.max(worst[k], Math.abs(e - p));
+                    double[] skipped = unheld.get(channel.label());
+                    if (skipped == null || t - fault < skipped[0] || t - fault > skipped[1]) {
+                        worst[k] = Math.max(worst[k], Math.abs(e - p));
+                    }
                 }
                 csv.write(line + "\n");
             }
