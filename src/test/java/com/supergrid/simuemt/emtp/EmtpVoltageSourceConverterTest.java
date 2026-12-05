@@ -4,6 +4,7 @@
  */
 package com.supergrid.simuemt.emtp;
 
+import com.powsybl.commons.PowsyblException;
 import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.DcNode;
@@ -50,6 +51,7 @@ import java.util.List;
 import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 /**
@@ -352,6 +354,22 @@ class EmtpVoltageSourceConverterTest {
         String ret = EmtpVoltageSourceConverters.dcNode(network.getVoltageSourceConverter("VSC2").getDcTerminal2().getDcNode());
         assertThat(lines).contains("_RLC;VSC2_CDC1;2;2;VSC2_CQ,VSC2_MID,", "_RLC;VSC2_CDC2;2;2;VSC2_MID,VSC2_CE,", "_RLC;VSC2_TR;2;2;VSC2_DCR,VSC2_CE,",
                 "_D0;VSC2_CDIE;2;2;VSC2_CL," + ret + ",", "_RLC;VSC2_CDRE;2;2;VSC2_CE,VSC2_CL,").noneMatch(l -> l.startsWith("_RLC;VSC1_CDC2;2;2;VSC1_MID,VSC1_CE"));
+    }
+
+    /**
+     * A blockable converter whose AC side is earthed refused, as upstream's backends refuse it ({@code VscCommonModePath#refuse}): blocked
+     * between the infinite buses themselves ({@code vsc-monopole-infinite-buses-2}), VSC2's EMFs, centred on its DC midpoint, sit half its
+     * DC voltage above the infinite bus's earthed star, which carried tens of kA of DC zero sequence (2026-12-03); behind its converter
+     * transformer, its valve side an ungrounded star ({@code -transformers}), written.
+     */
+    @Test
+    void refusesABlockableConverterWhoseAcSideIsEarthed(@TempDir Path tempDir) throws IOException {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(20.0e-6, 1.0, FREQUENCY);
+        List<EmtEvent> blocking = List.of(new ConverterBlocking("VSC2", 0.3));
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(bench(), tempDir.resolve("earthed"), settings, blocking))
+                .isInstanceOf(PowsyblException.class).hasMessageContaining("VSC2");
+        assertThat(EmtpNetlistWriter.write(bench("vsc-monopole-infinite-buses-2-transformers"), tempDir.resolve("isolated"), settings, blocking))
+                .isRegularFile();
     }
 
     /**

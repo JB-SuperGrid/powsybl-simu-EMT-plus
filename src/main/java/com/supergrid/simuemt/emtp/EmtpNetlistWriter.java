@@ -250,8 +250,8 @@ public final class EmtpNetlistWriter {
         OPERATED_ENDS.set(events.stream().filter(BranchOperation.class::isInstance).map(e -> operatedEndKey(((BranchOperation) e).branchId(),
                 ((BranchOperation) e).side().getNum())).collect(java.util.stream.Collectors.toSet()));
         ElectricalNodes nodes = ElectricalNodes.of(network, events);
-        // A blockable converter centred on its DC midpoint, its AC side earthed: reported, as upstream's backends do.
-        VscCommonModePath.warn(network, nodes);
+        // A blockable converter centred on its DC midpoint, its AC side earthed: refused, as upstream's backends do.
+        VscCommonModePath.refuse(network, nodes);
         NODES.set(nodes);
         REPRESENTATIVES.set(network.getBusBreakerView().getBusStream().collect(java.util.stream.Collectors.toMap(Identifiable::getId,
                 b -> nodes.representative(b).getId())));
