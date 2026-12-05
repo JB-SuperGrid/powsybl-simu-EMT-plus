@@ -466,8 +466,16 @@ public class EmtpVscFaultAgainstPscadTest {
      * InterOperaScenarioTest}: the onshore droops take the pole down to their 450 kV floor. As {@link
      * #interoperasPositivePoleRidesThroughAFaultAtNwInEmtpAsInPscadProfessional}, by 20 ms windows, the 450 ms after the trip all held as
      * its transient, within 1e-2 pu; but CNEP's AC voltage, its island dead: what is left on it decays apart, EMTP's 0.026 pu and PSCAD's
-     * 0.169 from 30 to 50 ms after the trip, both under 0.01 300 ms on - how the blocked bridges and parks let the island's cables
-     * discharge, not the DC grid's answer.
+     * 0.169 from 30 to 50 ms after the trip, both under 0.01 300 ms on - not the DC grid's answer, but the blocked parks'.
+     *
+     * <p>Why (probed 2026-12-05): CNEP's blocked bridge stops conducting some 5 ms after the trip; what holds the island then is the parks.
+     * A blocked WT4B's EMF follows its terminal's voltage, a voltage source all the same, which upstream takes off its bus with a breaker
+     * opening each phase at its current's first zero (Wt4bLogic). WNEP1's pole b lets go 10 ms on, in both solvers; poles a and c are left
+     * with a DC current, +-260 A decaying over 0.5 s, that never crosses zero: they stay closed for good, the parks' EMFs on the island
+     * through two phases, and each solver answers that loop its own way. The two solvers' netlists edited to open the parks' breakers at
+     * their order instead, the island dies alike, 0.0021 pu in EMTP and 0.0010 in PSCAD from 30 to 50 ms; but cutting the parks' kiloamperes
+     * at the order drives them into their buses' 6.67 kohm RC, -1.3 MV on the 66 kV bus for a step in EMTP, -0.25 MV in PSCAD - the
+     * chopped winding current upstream's NumericalAids#WIND_TURBINE_BUS_SNUBBER_F warns stalled Xyce. Upstream's breaker kept for now.
      *
      * <p>Run 2026-12-04: settled within 1.4e-5 pu; the onshore converters and the DC nodes within 3.9e-4 (CSWP's power); CNEP's power
      * 6.8e-3 over the window it is blocked in, its reactive power 2.7e-3, the island's discharge again.
