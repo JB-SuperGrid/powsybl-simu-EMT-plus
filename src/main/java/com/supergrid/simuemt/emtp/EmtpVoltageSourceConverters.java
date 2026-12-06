@@ -26,6 +26,7 @@ import com.powsybl.simuemt.extensions.hvdc.AveragedDcChopperModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedMmcModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscModel;
+import com.powsybl.simuemt.extensions.hvdc.ConverterTransformer;
 import com.powsybl.simuemt.extensions.hvdc.DcBreakerModel;
 import com.powsybl.simuemt.extensions.hvdc.DcChopperModel;
 import com.powsybl.simuemt.extensions.hvdc.DcEarthingModel;
@@ -155,6 +156,13 @@ final class EmtpVoltageSourceConverters {
             return reasons;
         }
         AveragedConverterModel model = (AveragedConverterModel) VoltageSourceConverterModels.of(converter);
+        // A transformer described by the converter, upstream's 3fde71ed: the station's, left out of the load-flow file, which only the
+        // intermediate network adds - not written from the input network, as upstream's backends.
+        ConverterTransformer transformer = converter.getExtension(ConverterTransformer.class);
+        if (transformer != null && transformer.getLocation() == ConverterTransformer.Location.CONVERTER) {
+            reasons.add("its transformer is described by the converter (" + ConverterTransformer.NAME + " location=\"converter\"),"
+                    + " which EMTP's netlist does not add");
+        }
         if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl gridForming) {
             reasons.addAll(EmtpGridFormingControls.unsupportedReasons(gridForming));
         } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
