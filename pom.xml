@@ -54,6 +54,9 @@
         <simuemt.plus.tests.excluded.pscad>pscad</simuemt.plus.tests.excluded.pscad>
         <!-- Tests tagged emtp run the real EMTP (emtpopt.exe, licensed): left out unless -Pemtp. -->
         <simuemt.plus.tests.excluded.emtp>emtp</simuemt.plus.tests.excluded.emtp>
+        <!-- One test JVM, in the project's folder; the live profiles run two, each in its own folder (see below). -->
+        <simuemt.plus.tests.forks>1</simuemt.plus.tests.forks>
+        <simuemt.plus.tests.directory>${basedir}</simuemt.plus.tests.directory>
     </properties>
 
     <dependencyManagement>
@@ -123,6 +126,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <excludedGroups>${simuemt.plus.tests.excluded.pscad}, ${simuemt.plus.tests.excluded.emtp}</excludedGroups>
+                    <forkCount>${simuemt.plus.tests.forks}</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <workingDirectory>${simuemt.plus.tests.directory}</workingDirectory>
                 </configuration>
             </plugin>
         </plugins>
@@ -134,6 +140,10 @@
             <id>pscad</id>
             <properties>
                 <simuemt.plus.tests.excluded.pscad>none</simuemt.plus.tests.excluded.pscad>
+                <!-- Two test JVMs side by side, each in target/fork-<n>: its runs under target/fork-<n>/target, no two classes' folders
+                     shared. Two PSCAD Professional instances run licensed side by side (checked 2026-12-06, 3.3 GB the pair). -->
+                <simuemt.plus.tests.forks>2</simuemt.plus.tests.forks>
+                <simuemt.plus.tests.directory>${project.build.directory}/fork-${surefire.forkNumber}</simuemt.plus.tests.directory>
             </properties>
         </profile>
         <profile>
@@ -141,6 +151,9 @@
             <id>emtp</id>
             <properties>
                 <simuemt.plus.tests.excluded.emtp>none</simuemt.plus.tests.excluded.emtp>
+                <!-- As -Ppscad's: two test JVMs, each in its own folder. -->
+                <simuemt.plus.tests.forks>2</simuemt.plus.tests.forks>
+                <simuemt.plus.tests.directory>${project.build.directory}/fork-${surefire.forkNumber}</simuemt.plus.tests.directory>
             </properties>
         </profile>
     </profiles>
