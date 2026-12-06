@@ -22,11 +22,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
@@ -48,6 +52,12 @@ import static org.assertj.core.api.Assertions.within;
  * bench, and its network-scale studies - all but the 29 no backend writes (8 of them the studies' builders, bare IIDM). Its
  * refusals are those 29 only, whose components have no EMT model: converters neither an averaged two-level VSC nor an averaged MMC,
  * generators neither an infinite bus nor a synchronous machine.
+ *
+ * <p>Each written from its intermediate network, as upstream's coverage tests are since its {@code 786dbe0e} and as PSCAD Professional's
+ * here: {@code vsc-monopole-infinite-buses-2-described-transformers}' converters made again behind the transformers they describe, which
+ * the writer refuses on the input network as upstream's backends do.
+ * Run 2026-12-07: that bench's buses within 4.2e-5 pu and 8.2e-3 degree of its load flow, PSCAD Professional's 4.2e-5; the 150
+ * others as before.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -202,6 +212,7 @@ class EmtpExampleCoverageTest {
             "vsc-monopole-infinite-buses-2-gfl",
             "vsc-monopole-infinite-buses-2-blackbox",
             "vsc-monopole-infinite-buses-2-all-blackbox",
+            "vsc-monopole-infinite-buses-2-described-transformers",
             "vsc-monopole-infinite-buses-3",
             "vsc-monopole-infinite-buses-3-blackbox",
             "vsc-monopole-infinite-buses-3-converter-blackbox",
@@ -223,17 +234,18 @@ class EmtpExampleCoverageTest {
         SoftAssertions softly = new SoftAssertions();
         List<String> written = new java.util.ArrayList<>();
         for (ExampleCatalogue.Example example : ExampleCatalogue.examples()) {
-            Network network = ready(example);
-            List<String> refused = EmtpNetlistWriter.unsupported(network);
             Path directory = tempDir.resolve(example.name().replaceAll("[^A-Za-z0-9]+", "-"));
-            if (refused.isEmpty()) {
-                written.add(example.name());
-                softly.assertThat(EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s written", example.name()).exists();
-            } else {
-                softly.assertThatThrownBy(() -> EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s refused", example.name())
-                        .isInstanceOf(PowsyblException.class).hasMessageContaining(refused.get(0));
-                refused.forEach(reason -> reasons.merge(reason.replaceAll("'[^']*'", "'*'"), 1, Integer::sum));
-            }
+            withIntermediateNetwork(ready(example), directory, network -> {
+                List<String> refused = EmtpNetlistWriter.unsupported(network);
+                if (refused.isEmpty()) {
+                    written.add(example.name());
+                    softly.assertThat(EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s written", example.name()).exists();
+                } else {
+                    softly.assertThatThrownBy(() -> EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s refused", example.name())
+                            .isInstanceOf(PowsyblException.class).hasMessageContaining(refused.get(0));
+                    refused.forEach(reason -> reasons.merge(reason.replaceAll("'[^']*'", "'*'"), 1, Integer::sum));
+                }
+            });
         }
         reasons.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue())
                 .forEach(e -> System.out.printf(Locale.ROOT, "%3d x %s%n", e.getValue(), e.getKey()));
@@ -242,6 +254,23 @@ class EmtpExampleCoverageTest {
         softly.assertAll();
         assertThatThrownBy(() -> EmtpNetlistWriter.write(ready(example("createTwoBusNetwork")), tempDir.resolve("bare"),
                 SETTINGS)).hasMessageContaining("is neither an infinite bus nor a synchronous machine");
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(ready(example("vsc-monopole-infinite-buses-2-described-transformers")),
+                tempDir.resolve("described"), SETTINGS)).as("the input network, its converters describing their transformers")
+                .hasMessageContaining("its transformer is described by the converter");
+    }
+
+    /** {@code action} on {@code network}'s intermediate network, as the pipeline writes its exports - the network itself when nothing
+     * completes it -, {@code network} put back as its load flow left it. */
+    private static void withIntermediateNetwork(Network network, Path directory, Consumer<Network> action) {
+        try {
+            Files.createDirectories(directory);
+            EmtNetworkPreprocessor.intermediateNetworkScope(LocalComputationManager.getDefault()).write(network, directory, intermediate -> {
+                action.accept(intermediate.network());
+                return null;
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** The examples written, run live on their load flow - but a coupled line's bench with a conductor open, which the balanced load flow
@@ -274,8 +303,12 @@ class EmtpExampleCoverageTest {
     @MethodSource("written")
     @Tag("emtp")
     void anExampleWrittenRunsOnItsLoadFlow(String name) {
-        Network network = ready(example(name));
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "example-" + name.replaceAll("[^A-Za-z0-9]+", "-")),
+        withIntermediateNetwork(ready(example(name)), directory(name), network -> runsOnItsLoadFlow(name, network));
+    }
+
+    /** {@code network}, example {@code name}'s or its intermediate network, run and held to its load flow. */
+    private static void runsOnItsLoadFlow(String name, Network network) {
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, directory(name),
                 SETTINGS), EmtpSettings.defaults());
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
         ElectricalNodes nodes = ElectricalNodes.of(network);
@@ -348,6 +381,11 @@ class EmtpExampleCoverageTest {
         }
         System.out.printf(Locale.ROOT, "%s: buses within %.1e pu and %.1e degree%n", name, worstPu, worstDegrees);
         softly.assertAll();
+    }
+
+    /** Where example {@code name} is written and run live. */
+    private static Path directory(String name) {
+        return Path.of("target", "emtp", "example-" + name.replaceAll("[^A-Za-z0-9]+", "-"));
     }
 
     private static ExampleCatalogue.Example example(String name) {
