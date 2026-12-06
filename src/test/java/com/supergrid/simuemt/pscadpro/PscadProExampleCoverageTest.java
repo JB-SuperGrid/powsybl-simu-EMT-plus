@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -70,6 +71,13 @@ import static org.assertj.core.api.Assertions.within;
  * voltage held across its two terminals -, once upstream writes the negative pole: on infinite buses, with a metallic return and with
  * converter transformers, buses within 3.7e-5 pu, converters' powers within 2.7e-3 pu, DC voltages within 9.5e-6 pu, in 99 s.
  *
+ * <p>Each written from its intermediate network, as upstream's coverage tests are since its {@code 786dbe0e}: {@code
+ * vsc-monopole-infinite-buses-2-described-transformers}' converters made again behind the transformers they describe, past PSCAD Free's
+ * fifteen nodes with their valve buses.
+ *
+ * <p>Run 2026-12-06: the described-transformer bench, buses within 4.2e-5 pu, converters' powers within 2e-6 pu, DC voltages within
+ * 6.7e-6 pu; {@code vsc-monopole-3}, nothing to complete, as before.
+ *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
@@ -100,8 +108,17 @@ class PscadProExampleCoverageTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("professionalOnly")
-    void anExampleOfProfessionalsAloneRunsOnItsLoadFlow(ExampleCatalogue.Example example, @TempDir Path tempDir) {
-        Network network = ready(example);
+    void anExampleOfProfessionalsAloneRunsOnItsLoadFlow(ExampleCatalogue.Example example, @TempDir Path tempDir) throws IOException {
+        // Written, run and checked within its intermediate network, as upstream's coverage tests write theirs: a converter whose
+        // transformer it describes made again behind it, the network put back as its load flow left it once checked.
+        EmtNetworkPreprocessor.intermediateNetworkScope(LocalComputationManager.getDefault()).write(ready(example), tempDir, intermediate -> {
+            runsOnItsLoadFlow(example, intermediate.network(), tempDir);
+            return null;
+        });
+    }
+
+    /** {@code network}, {@code example}'s or its intermediate network, run from rest in {@code directory} and held to its load flow. */
+    private static void runsOnItsLoadFlow(ExampleCatalogue.Example example, Network network, Path tempDir) {
         boolean gridForming = network.getVoltageSourceConverterStream().anyMatch(c -> c.getExtension(VscControlModel.class) instanceof GridFormingControl);
         double runEnd = gridForming ? GRID_FORMING_RUN_END : RUN_END;
         PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, runEnd, 50.0, PscadEdition.PROFESSIONAL);
