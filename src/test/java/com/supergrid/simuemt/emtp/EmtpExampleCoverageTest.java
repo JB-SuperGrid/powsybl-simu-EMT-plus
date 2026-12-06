@@ -184,6 +184,7 @@ class EmtpExampleCoverageTest {
             "ieee39-sync",
             "ieee68-dc",
             "interopera-3t",
+            "interopera-3t-dc-fault",
             "kundur-dc",
             "promotion-dc",
             "vsc-three-terminal",
@@ -212,7 +213,7 @@ class EmtpExampleCoverageTest {
 
     /** The network-scale studies, upstream's since {@code 401c921c}. */
     private static final List<String> STUDIES = List.of("cigre-b4", "ieee14-dc", "ieee39-dc", "ieee39-gfl", "ieee39-gfl65", "ieee39-gfm", "ieee39-gfm65",
-            "ieee39-mix65", "ieee39-sync", "ieee68-dc", "interopera-3t", "kundur-dc",
+            "ieee39-mix65", "ieee39-sync", "ieee68-dc", "interopera-3t", "interopera-3t-dc-fault", "kundur-dc",
             "promotion-dc");
 
     /** Every example written, or refused naming what it holds that is not written yet; the written ones pinned. */
