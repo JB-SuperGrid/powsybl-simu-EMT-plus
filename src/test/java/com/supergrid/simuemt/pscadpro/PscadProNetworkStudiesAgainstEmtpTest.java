@@ -61,6 +61,12 @@ import java.util.List;
  * at 0, 2.3e-2 before. Not EMTP's step: 0.11 at 10 us. The measurements, the ride-through, the limit and the integral are written
  * alike in both.
  *
+ * <p>Left so on purpose. The gain cut through the ride-through as a recovery ramp has it, in both writers (a prototype, run
+ * 2026-12-05), brings CS9 back within 3e-2 - its reactive power 2.3e-2, its AC voltage 2.6e-2; CS2's power 8.2e-3 to 3.4e-3 - but
+ * would change the control of every power-controlled converter riding through without a ramp, 42 in 15 examples, and the all-droop
+ * DC grids lean on that gain for their damping (with it at 0 they ring, 0.18 pu peak to peak in EMTP's): not a change to make for one
+ * bench's agreement between two solvers that behave alike.
+ *
  * <p>Since upstream's {@code 1f71cc38} - the DC side's power the whole EMF's into the current -, IEEE 39's grid-following variants'
  * DC grid is still swinging slowly when the fault comes, in both solvers, not in phase: CR38's power 0.8440 to 0.8452 pu in PSCAD's
  * last 50 ms before it, 0.8465 to 0.8457 in EMTP's, its DC voltage 2e-4 either side of its reference. Settled within 3e-3 there, the
