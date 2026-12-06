@@ -115,6 +115,17 @@ class PscadProBlackBoxBlockingTest {
                 new double[] {2.2, 2.4, 2.62, 2.7, 2.8, 3.0, 3.2, 3.36}, CONVERTER_MEASUREMENTS, DEBLOCKED);
     }
 
+    /** Example 2's converters as {@code gfl_vsc.dll}, unprotected through a 1 ohm fault on VSC1's pole from 2.5 to 2.55 s, its DC voltage
+     * down to 0.02 pu: each black box's EMF built back over its DC voltage floored as it divided by it (upstream's {@code
+     * BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU}) - over the DC voltage itself, the run diverged. Run 2026-12-06, 1 min 12: the bus
+     * voltages 3.6e-5 and the means 3.0e-2 (VSC2's P just after the fault) off the white control; 1.6e-5 and 1.1e-3 off EMTP. */
+    @Test
+    void theReferenceBlackBoxWholeConverterControlRidesADeepDcFaultAsItsWhiteModel() {
+        compare("black-box-gfl-all-dc-fault", () -> vscBench("-all-blackbox"), () -> vscBench(""), 3.2,
+                shift -> List.of(new DcFault("FDC", "DC1P", 1.0, 2.5 - shift, 2.55 - shift)), 0.0, 0.0,
+                new double[] {2.2, 2.4, 2.6, 2.62, 2.7, 2.8, 3.0, 3.16}, CONVERTER_MEASUREMENTS, DEBLOCKED);
+    }
+
     /** {@code network} with VSC1 under an overcurrent protection of 2 pu restarting it once. */
     private static Network protectedVsc1(Network network) {
         network.getVoltageSourceConverter("VSC1").addExtension(VscProtectionModel.class,

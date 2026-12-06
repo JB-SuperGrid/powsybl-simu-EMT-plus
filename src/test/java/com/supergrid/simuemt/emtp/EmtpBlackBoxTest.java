@@ -887,6 +887,23 @@ class EmtpBlackBoxTest {
                 List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
     }
 
+    /**
+     * The same converters unprotected through a 1 ohm fault on VSC1's DC terminal from 0.3 to 0.35 s, the DC voltage down to 0.02 pu:
+     * each black box's EMF built back over its DC voltage floored as it divided by it ({@code BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU},
+     * upstream's {@code blackbox-modulation-dc-floor}), the EMF the control commands, as the white control's. Over the DC voltage itself,
+     * the EMF a fraction of the command below the floor, VSC1's P rose to 2.9 pu and the run diverged 12 ms in.
+     *
+     * <p>Run 2026-12-06: the bus voltages within 4.8e-5 of the white control, the means 2.8e-2 (VSC2's P just after the fault, the white
+     * control's 1 ms lag), 3e-3 from 0.52 s.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxWholeConverterControlRidesADeepDcFaultAsItsWhiteModel() {
+        compareDeblocked("black-box-gfl-all-dc-fault", vscBench("transformers-all-blackbox"), vscBench("transformers"),
+                List.of(new DcFault("FDC", "DC1P", 1.0, 0.3, 0.35)),
+                List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
+    }
+
     /** {@code network} with VSC1 under an overcurrent protection of 2 pu restarting it once. */
     private static Network protectedVsc1(Network network) {
         network.getVoltageSourceConverter("VSC1").addExtension(VscProtectionModel.class,
