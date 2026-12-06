@@ -16,6 +16,7 @@ import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.DcChopperModel;
 import com.powsybl.simuemt.extensions.hvdc.DcVoltageDroopLaw;
 import com.powsybl.simuemt.extensions.hvdc.VoltageSourceConverterModel;
+import com.powsybl.simuemt.extensions.hvdc.VscProtectionModel;
 import com.powsybl.simuemt.preprocessing.EmtEventsXml;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
@@ -23,6 +24,8 @@ import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -66,8 +69,16 @@ class EmtpInterOperaScenarioTest {
     /** A blocked converter's power from 100 ms after its blocking, pu. */
     private static final double BLOCKED_TOLERANCE = 1.0e-3;
 
-    /** A scenario's run: its network and EMTP's scopes. */
-    private record Run(Network network, EmtpOutput output) {
+    /** The bench with cable #2's positive pole's fault separation devices, upstream's {@code fc09ed8e}. */
+    private static final String DC_FAULT = "interopera-3t-dc-fault";
+    private static final double DC_FAULT_RUN_END = 2.5;
+    /** Every protected converter running again from then on, its DC voltage back (upstream's 0.4 s). */
+    private static final double DC_FAULT_RESTARTED = 0.4;
+    /** Cable #2's faulted section's nodes, isolated by K13P and K51P. */
+    private static final List<String> FAULTED_SECTION = List.of("D13P", "D2MP", "D51P");
+
+    /** A scenario's run: its network, EMTP's scopes and how long it ran, s. */
+    private record Run(Network network, EmtpOutput output, double runEnd) {
 
         double mean(String converter, String quantity, double from, double to) {
             return output.mean("control:" + converter + "_" + quantity, from, to);
@@ -77,7 +88,7 @@ class EmtpInterOperaScenarioTest {
         double extreme(boolean highest) {
             double extreme = highest ? -Double.MAX_VALUE : Double.MAX_VALUE;
             for (String node : DC_NODES) {
-                for (double start = EVENT; start < RUN_END - 1.0e-9; start += 1.0e-3) {
+                for (double start = EVENT; start < runEnd - 1.0e-9; start += 1.0e-3) {
                     double kv = Math.abs(output.mean(EmtpVoltageSourceConverters.dcVoltageScope(node), start, start + 1.0e-3)) / 1.0e3;
                     extreme = highest ? Math.max(extreme, kv) : Math.min(extreme, kv);
                 }
@@ -89,7 +100,7 @@ class EmtpInterOperaScenarioTest {
         double brakingEnergy(String converter) {
             double rating = ((AveragedConverterModel) network.getVoltageSourceConverter(converter).getExtension(VoltageSourceConverterModel.class))
                     .getRatedApparentPower();
-            return mean(converter, "PCHOP", 0.0, RUN_END) * RUN_END * rating;
+            return mean(converter, "PCHOP", 0.0, runEnd) * runEnd * rating;
         }
     }
 
@@ -173,20 +184,69 @@ class EmtpInterOperaScenarioTest {
         softly.assertAll();
     }
 
-    /** Runs {@code scenario} in EMTP - its onshore braking systems taken out unless {@code braking} - and checks what every scenario shares. */
+    /**
+     * A solid pole-to-ground fault on cable #2's positive pole - at its NW end, its midpoint or its hub end -, isolated by its fault
+     * separation devices K51P and K13P at 2.5 and 8 ms (upstream's {@code fc09ed8e}, {@code interopera-3t-dc-fault}): the protected
+     * converters block and come back, the offshore grid-forming ones resynchronised on their islands and their parks' power through them
+     * again, the faulted section left at 0 kV, CNWP - cable #2 its pole's only link to the hub - at its droop's floor; upstream's checks
+     * in ATP, Xyce and Kestrel. Run 2.5 s.
+     *
+     * <p>Run 2026-12-06, 5 minutes the three: CNWP blocked 10.2 to 11.7 ms and left at 0.90000 pu drawing nothing, CNEP and CNEN 10 ms
+     * and back within 1.3e-3 pu of their power, CSWP 10 ms on the hub-end fault; the faulted section within 10 V of 0 from 0.4 s; the
+     * poles' nodes 642.0, 603.9 and 622.1 kV at their highest (upstream's 604 to 621 kV); every droop on its law within 1e-5 pu.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"d13p", "d2mp", "d51p"})
+    void cableTwosFaultSeparationDevicesIsolateAPoleToGroundFault(String location) {
+        Run run = run(DC_FAULT, "dc-fault-" + location + "-solid-0.3-fsd-k51p-0.3025-k13p-0.308", true, DC_FAULT_RUN_END);
+        SoftAssertions softly = new SoftAssertions();
+        for (VoltageSourceConverter converter : run.network().getVoltageSourceConverters()) {
+            String id = converter.getId();
+            if (converter.getExtension(VscProtectionModel.class) == null) {
+                continue;
+            }
+            double before = run.mean(id, "P", 0.2, EVENT);
+            double after = run.mean(id, "P", DC_FAULT_RUN_END - 0.1, DC_FAULT_RUN_END);
+            double running = run.mean(id, "RUN", DC_FAULT_RESTARTED, DC_FAULT_RUN_END);
+            System.out.printf(Locale.ROOT, "IO3T EMTP DCF %s %s: blocked %.2f ms, P %.4f pu before, %.4f at the end%n", location, id,
+                    (1.0 - run.mean(id, "RUN", EVENT, DC_FAULT_RUN_END)) * (DC_FAULT_RUN_END - EVENT) * 1.0e3, before, after);
+            softly.assertThat(running).as("%s running from %.2f s", id, DC_FAULT_RESTARTED).isCloseTo(1.0, within(1.0e-6));
+            if (id.startsWith("CNE")) {
+                softly.assertThat(after).as("%s's power at the end, back to before, pu", id).isCloseTo(before, within(0.02));
+            }
+        }
+        for (String node : FAULTED_SECTION) {
+            double kv = run.output().mean(EmtpVoltageSourceConverters.dcVoltageScope(node), DC_FAULT_RESTARTED, DC_FAULT_RUN_END) / 1.0e3;
+            System.out.printf(Locale.ROOT, "IO3T EMTP DCF %s %s from %.2f s: %.3f kV%n", location, node, DC_FAULT_RESTARTED, kv);
+            softly.assertThat(kv).as("%s from %.2f s, kV", node, DC_FAULT_RESTARTED).isCloseTo(0.0, within(1.0));
+        }
+        double cnwp = run.mean("CNWP", "VDC", DC_FAULT_RUN_END - 0.1, DC_FAULT_RUN_END);
+        System.out.printf(Locale.ROOT, "IO3T EMTP DCF %s highest pole node %.2f kV, lowest %.2f kV, CNWP %.5f pu at the end%n", location,
+                run.extreme(true), run.extreme(false), cnwp);
+        softly.assertThat(cnwp).as("CNWP's DC voltage at the end, pu").isCloseTo(0.9, within(1.0e-3));
+        softly.assertAll();
+    }
+
+    /** Runs {@code scenario} in EMTP on the three terminals - its onshore braking systems taken out unless {@code braking} - and checks
+     * what every scenario shares. */
     private static Run run(String scenario, boolean braking) {
+        return run("interopera-3t", scenario, braking, RUN_END);
+    }
+
+    /** Runs {@code scenario} in EMTP on {@code benchName} over {@code runEnd} s and checks what every scenario shares. */
+    private static Run run(String benchName, String scenario, boolean braking, double runEnd) {
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/" + scenario + ".xml"));
-        Network network = bench(braking);
+        Network network = bench(benchName, braking);
         String name = scenario + (braking ? "" : "-no-braking");
         EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "interopera-" + name),
-                new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY), events), EmtpSettings.defaults()).output();
-        Run run = new Run(network, output);
+                new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY), events), EmtpSettings.defaults()).output();
+        Run run = new Run(network, output, runEnd);
         Set<String> blocked = events.stream().filter(ConverterBlocking.class::isInstance).map(e -> ((ConverterBlocking) e).converterId())
                 .collect(Collectors.toSet());
         Map<String, Double> steps = events.stream().filter(ConverterPowerStep.class::isInstance).map(ConverterPowerStep.class::cast)
                 .collect(Collectors.toMap(ConverterPowerStep::converterId, ConverterPowerStep::deltaPu));
         SoftAssertions softly = new SoftAssertions();
-        for (double start = 0.0; start < RUN_END - 1.0e-9; start += 0.1) {
+        for (double start = 0.0; start < runEnd - 1.0e-9; start += 0.1) {
             StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "IO3T EMTP %s %.1f:", name, start));
             for (VoltageSourceConverter converter : network.getVoltageSourceConverters()) {
                 line.append(String.format(Locale.ROOT, " %s %.4f", converter.getId(), run.mean(converter.getId(), "P", start, start + 0.1)));
@@ -199,7 +259,7 @@ class EmtpInterOperaScenarioTest {
         for (VoltageSourceConverter converter : network.getVoltageSourceConverters()) {
             String id = converter.getId();
             if (blocked.contains(id)) {
-                double drawn = run.mean(id, "P", EVENT + 0.1, RUN_END);
+                double drawn = run.mean(id, "P", EVENT + 0.1, runEnd);
                 System.out.printf(Locale.ROOT, "IO3T EMTP %s %s blocked: P %.2e pu%n", name, id, drawn);
                 softly.assertThat(drawn).as("%s once blocked, pu", id).isCloseTo(0.0, within(BLOCKED_TOLERANCE));
                 continue;
@@ -208,8 +268,8 @@ class EmtpInterOperaScenarioTest {
                 continue;
             }
             AveragedConverterModel model = (AveragedConverterModel) converter.getExtension(VoltageSourceConverterModel.class);
-            double p = run.mean(id, "P", RUN_END - 0.1, RUN_END);
-            double vdc = run.mean(id, "VDC", RUN_END - 0.1, RUN_END);
+            double p = run.mean(id, "P", runEnd - 0.1, runEnd);
+            double vdc = run.mean(id, "VDC", runEnd - 0.1, runEnd);
             double expected = converter.getTerminal1().getP() / model.getRatedApparentPower() + steps.getOrDefault(id, 0.0)
                     - DcVoltageDroopLaw.of(converter, AveragedVscInitialState.of(converter, model)).orElseThrow().powerReduction(vdc);
             System.out.printf(Locale.ROOT, "IO3T EMTP %s %s law: P %.5f pu, expected %.5f at %.5f pu%n", name, id, p, expected, vdc);
@@ -219,9 +279,9 @@ class EmtpInterOperaScenarioTest {
         return run;
     }
 
-    private static Network bench(boolean braking) {
-        Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
-                ExampleNetworks.resource("/interopera-3t-extensions.xml"));
+    private static Network bench(String name, boolean braking) {
+        Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/" + name + ".xiidm"),
+                ExampleNetworks.resource("/" + name + "-extensions.xml"));
         if (!braking) {
             network.getVoltageSourceConverterStream().forEach(converter -> converter.removeExtension(DcChopperModel.class));
         }
