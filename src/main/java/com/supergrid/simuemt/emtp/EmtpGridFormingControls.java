@@ -42,7 +42,8 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.windupGate;
  * rest on the load flow. Blocked, its integrals held - deblocked, its virtual admittance's current and its current loop restarted from 0,
  * its virtual machine pre-synchronised on the bus meanwhile: by its steady-state current limit's PLL, its speed drawn to the PLL's and
  * {@code delta_IT} to 0, or by its resynchronization PLL, its speed that PLL's integral and its angle drawn by its proportional term -,
- * as ATP's.
+ * as ATP's. Its virtual admittance's current integrated within its current limit's circle, turned on it toward (E - v) / Zv's
+ * direction while it would leave it, as upstream's since its {@code 6f9178d1}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -122,10 +123,36 @@ final class EmtpGridFormingControls {
         String dState = id + "_GXD";
         String qState = id + "_GXQ";
         double rate = omega / xv;
-        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(emf, vd, dState, qState, speed), 0.0,
+        String dRaw = id + "_GXDW";
+        String qRaw = id + "_GXQW";
+        devices.add(function(dRaw, dRaw, List.of(emf, vd, dState, qState, speed), 0.0,
                 "(u[1]-u[2]-(" + number(rv) + ")*u[3]+(" + number(xv) + ")*u[5]*u[4])*" + number(rate)));
-        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(vq, qState, dState, speed), 0.0,
+        devices.add(function(qRaw, qRaw, List.of(vq, qState, dState, speed), 0.0,
                 "(-u[1]-(" + number(rv) + ")*u[2]-(" + number(xv) + ")*u[4]*u[3])*" + number(rate)));
+        // Integrated within the current limit's circle, as upstream's (its 6f9178d1, gfm_vsc 1.4.0): on it, while the rate points out, the
+        // state turned toward (E - v) / Zv's direction - the error (E - v) / Zv - i's tangential part, on the rate's gain |Zv| ws / Xv -,
+        // back inside as soon as the rate points in. Unbounded, the state wound up past the current delivered on a deblocking into an
+        // island. Gated by the running flag after it (freeze, on the integrators' inputs), as ATP's raw rates and error are.
+        double maxCurrent = control.getCurrentLimit().maxCurrent();
+        String onCircle = id + "_GXON";
+        devices.add(function(onCircle, onCircle, List.of(dRaw, qRaw, dState, qState), 0.0,
+                step("SQRT(u[3]*u[3]+u[4]*u[4])-(" + number(maxCurrent) + ")") + "*"
+                        + step("u[1]*u[3]+u[2]*u[4]-" + number(MEASUREMENT_EPS))));
+        String impedance = "(" + number(rv * rv) + "+(" + number(xv) + "*u[5])*(" + number(xv) + "*u[5]))";
+        String errorGain = number(Math.hypot(rv, xv) * omega / xv);
+        String dError = id + "_GXGD";
+        String qError = id + "_GXGQ";
+        devices.add(function(dError, dError, List.of(emf, vd, vq, dState, speed), 0.0,
+                "(((u[1]-u[2])*(" + number(rv) + ")-u[3]*(" + number(xv) + ")*u[5])/" + impedance + "-u[4])*" + errorGain));
+        devices.add(function(qError, qError, List.of(emf, vd, vq, qState, speed), 0.0,
+                "((-u[3]*(" + number(rv) + ")-(u[1]-u[2])*(" + number(xv) + ")*u[5])/" + impedance + "-u[4])*" + errorGain));
+        String radial = id + "_GXER";
+        String squared = "(u[3]*u[3]+u[4]*u[4])";
+        String eps2 = number(MEASUREMENT_EPS * MEASUREMENT_EPS);
+        devices.add(function(radial, radial, List.of(dError, qError, dState, qState), 0.0,
+                "(u[1]*u[3]+u[2]*u[4])/(0.5*(" + squared + "+" + eps2 + "+ABS(" + squared + "-" + eps2 + ")))"));
+        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(onCircle, dError, radial, dState, dRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
+        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(onCircle, qError, radial, qState, qRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
         devices.add(integrator(dState, dState, id + "_GXDR", 1.0, -id0));
         devices.add(integrator(qState, qState, id + "_GXQR", 1.0, -iq0));
         String magnitude = "SQRT(u[1]*u[1]+u[2]*u[2])";
