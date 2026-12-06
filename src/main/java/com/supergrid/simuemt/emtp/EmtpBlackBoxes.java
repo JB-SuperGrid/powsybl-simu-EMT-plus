@@ -456,17 +456,19 @@ final class EmtpBlackBoxes {
         }
         devices.add(instance(id + "_BBX", model, outputs, initialOutputs, inputs, initialValues));
 
-        // The frame, at the nominal frequency from the bus's angle at t = 0; the EMFs m Vdc / 2 per unit, and every quantity, parked in it.
+        // The frame, at the nominal frequency from the bus's angle at t = 0; the EMFs m max(Vdc, floor) / 2 per unit - the DC voltage floored
+        // as the black box divided by it (BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU) -, and every quantity, parked in it.
         String theta = id + "_TH";
         devices.add(EmtpSynchronousMachines.function(theta, theta, List.of(id + "_ZERO"), angle0, number(angle0) + "+" + number(omega) + "*t+0*u[1]"));
         String before = id + "_THB";
         devices.add(EmtpSynchronousMachines.function(before, before, List.of(id + "_ZERO"), angle0, number(angle0) + "+" + number(omega) + "*(t-"
                 + number(timeStepSeconds) + ")+0*u[1]"));
         String[] emf = new String[3];
+        String floor = number(BlackBoxModels.MODULATION_DC_VOLTAGE_FLOOR_PU);
         for (int k = 0; k < 3; k++) {
             emf[k] = id + "E" + "abc".charAt(k);
             devices.add(EmtpSynchronousMachines.function(emf[k], emf[k], List.of(modulation[k], dc), emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (k == 2 ? -1 : k)),
-                    whole ? "u[1]+0*u[2]" : "u[1]*u[2]*" + number(0.5 * dcBaseVolts / vbpk)));
+                    whole ? "u[1]+0*u[2]" : "u[1]*0.5*((u[2]+" + floor + ")+ABS(u[2]-" + floor + "))*" + number(0.5 * dcBaseVolts / vbpk)));
         }
         devices.add(EmtpVoltageSourceConverters.park(id + "_ED", id + "_ED", emf, before, "COS", 1.0, initial.directEmf(), false));
         devices.add(EmtpVoltageSourceConverters.park(id + "_EQ", id + "_EQ", emf, before, "SIN", 1.0, initial.quadratureEmf(), true));
