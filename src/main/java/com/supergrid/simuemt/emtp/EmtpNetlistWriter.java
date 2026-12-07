@@ -99,7 +99,8 @@ import java.util.stream.Stream;
  *     ({@code _Tr0}, its ratio {@code V2/V1}), half the leakage - IIDM's r/x, a ratio tap changer's step folded in ({@link
  *     TapCorrectedImpedance}) - on each winding, the side-1 half referred to it by {@code (V1/V2)^2}; and, the excitation admittance
  *     referred the other way, a core-loss resistance and a magnetizing inductance from the node between winding 1's leakage and the
- *     ideal unit to earth, where ATP hangs them. No {@code 16L/Dt} across a leakage, which ATP keeps inside its component. With
+ *     ideal unit to earth, where ATP hangs them - a saturable core there EMTP's non-linear inductance instead ({@link
+ *     EmtpTransformerSaturations}). No {@code 16L/Dt} across a leakage, which ATP keeps inside its component. With
  *     winding connections ({@code TwoWindingsTransformerFortescue} and its clock number), each unit's windings across the terminals
  *     {@link TransformerWindings} gives - a star winding from its phase to the star point, a delta one across two phases -, each its
  *     own rated voltage and its share of the leakage, three times its star-equivalent one in a delta, the admittance across winding 1
@@ -613,7 +614,11 @@ public final class EmtpNetlistWriter {
             if (g1 != 0.0) {
                 lines.add("_RLC", id(transformer) + "_RM" + phase, List.of(winding1), rl(1.0 / g1, 0.0));
             }
-            if (b1 != 0.0) {
+            if (transformer.getExtension(TransformerSaturation.class) != null) {
+                // Its saturable core in place of the linear inductance, its earth pin left blank (EmtpTransformerSaturations).
+                lines.add("_Lnonl", id(transformer) + "_LM" + phase, List.of(winding1, ""),
+                        EmtpTransformerSaturations.data(transformer, b1, omega(settings)).toArray(String[]::new));
+            } else if (b1 != 0.0) {
                 lines.add("_RLC", id(transformer) + "_LM" + phase, List.of(winding1), rl(0.0, 1.0 / (omega(settings) * b1)));
             }
         }
@@ -1092,9 +1097,13 @@ public final class EmtpNetlistWriter {
                                 || e instanceof TwoWindingsTransformerPhaseAngleClock || e instanceof ThreeWindingsTransformerPhaseAngleClock))
                         .forEach(e -> reasons.add("'" + c.getId() + "' has a " + e.getClass().getSimpleName().replace("Impl", "")
                                 + ", which is not written yet")));
-        // A transformer's saturable core, upstream's since its 3f8bfe36, refused by name as its backends refuse it until they write
-        // its compensating current - and the extension on anything but a transformer, which has no core.
-        EmtSupportedModels.saturationReasons(network, "EMTP").forEach(reason -> reasons.add(reason.strip().substring(2)));
+        // A transformer's saturable core, upstream's since its 3f8bfe36: written on a two-winding transformer with neither winding
+        // connections nor a phase tap changer (EmtpTransformerSaturations), refused by name elsewhere - and on anything but a transformer,
+        // which has no core.
+        EmtSupportedModels.saturationReasons(network, "EMTP", EmtpTransformerSaturations::written)
+                .forEach(reason -> reasons.add(reason.strip().substring(2)));
+        network.getTwoWindingsTransformerStream().filter(t -> t.getExtension(TransformerSaturation.class) != null && EmtpTransformerSaturations.written(t))
+                .forEach(t -> TransformerSaturation.unsupportedReasons(t).forEach(reason -> reasons.add("transformer '" + t.getId() + "': " + reason)));
         for (Line line : network.getLines()) {
             if (line.getExtension(LineFortescue.class) != null && line.getExtension(BergeronLineModel.class) == null) {
                 CoupledLineParameters.unsupportedReasons(line).forEach(reason -> reasons.add("line '" + line.getId() + "': " + reason));

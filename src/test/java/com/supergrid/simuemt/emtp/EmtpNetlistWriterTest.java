@@ -9,6 +9,7 @@ import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
+import com.powsybl.simuemt.extensions.transformer.TransformerSaturationCurve;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
@@ -105,14 +106,33 @@ class EmtpNetlistWriterTest {
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("fault 'F' is on bus 'B9', which the network has not");
     }
 
-    /** A transformer's saturable core (upstream's {@code transformerSaturation}, {@code 3f8bfe36}) refused by name, as upstream's backends
-     * refuse it until they write it - not written unsaturated -, and the extension on a line, which has no core. */
+    /** A transformer's saturable core (upstream's {@code transformerSaturation}, {@code 3f8bfe36}) as EMTP's non-linear inductance in
+     * place of the linear one, on EMTDC's {@code TSAT21} curve, A and Wb on winding 1's base; one it does not write yet - a three-winding
+     * transformer's - refused by name as upstream's backends refuse theirs, never written linear, and the extension on a line, which has
+     * no core. */
     @Test
-    void refusesASaturableCoreAsUpstreamsBackends(@TempDir Path tempDir) {
-        Network saturated = ExampleNetworks.withLoadFlow(ExampleNetworks.createThreeBusNetworkWithTransformerMagnetizingBranchAndTap());
-        var transformer = saturated.getTwoWindingsTransformers().iterator().next();
-        transformer.addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(saturated, tempDir.resolve("transformer"), SETTINGS)).isInstanceOf(PowsyblException.class)
+    void writesASaturableCoreOnEmtdcsCurveAndRefusesOneItDoesNotWriteYet(@TempDir Path tempDir) throws IOException {
+        Network bench = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableTransformerBehindOpenSwitch());
+        String netlist = Files.readString(EmtpNetlistWriter.write(bench, tempDir.resolve("bench"), SETTINGS), StandardCharsets.UTF_8);
+        assertThat(netlist).contains("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,,", "_Lnonl;T2B_3_LMc;2;2;TT2B_3_1c,,").doesNotContain("_RLC;T2B_3_LMa;");
+        List<String> lines = netlist.lines().toList();
+        int first = lines.indexOf("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,,");
+        assertThat(lines.get(first + 1)).isEqualTo("1,0,1e-08,,?i,,?f,");
+        TransformerSaturationCurve curve = new TransformerSaturationCurve(ExampleNetworks.SATURABLE_MAGNETIZING_CURRENT,
+                ExampleNetworks.SATURABLE_KNEE_VOLTAGE, ExampleNetworks.SATURABLE_AIR_CORE_REACTANCE);
+        double fluxBase = Math.sqrt(2.0) * 400.0e3 / (Math.sqrt(3.0) * 2.0 * Math.PI * 50.0);
+        double currentBase = Math.sqrt(2.0) * 100.0e6 / (Math.sqrt(3.0) * 400.0e3);
+        int pairs = 2 * EmtpTransformerSaturations.FLUX_SAMPLES.length + 1;
+        for (String pair : lines.subList(first + 2, first + 2 + pairs)) {
+            String[] fields = pair.trim().split("\\s+");
+            double flux = Double.parseDouble(fields[1]) / fluxBase;
+            assertThat(Double.parseDouble(fields[0]) / currentBase).as("%s pu of flux", flux).isCloseTo(curve.current(flux), within(1.0e-12));
+        }
+
+        Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createFourBusNetworkWithThreeWindingsTransformer());
+        var transformer = threeWindings.getThreeWindingsTransformers().iterator().next();
+        transformer.addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.1));
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS)).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("transformer '" + transformer.getId() + "': its core saturation (transformerSaturation) is not supported by the"
                         + " EMTP backend yet")
                 .hasMessageNotContaining("which is not written yet");

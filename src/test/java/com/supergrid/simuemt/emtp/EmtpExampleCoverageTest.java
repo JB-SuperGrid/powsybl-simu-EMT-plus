@@ -57,7 +57,7 @@ import static org.assertj.core.api.Assertions.within;
  * here: {@code vsc-monopole-infinite-buses-2-described-transformers}' converters made again behind the transformers they describe, which
  * the writer refuses on the input network as upstream's backends do.
  * Run 2026-12-07: that bench's buses within 4.2e-5 pu and 8.2e-3 degree of its load flow, PSCAD Professional's 4.2e-5; the 150
- * others as before.
+ * others as before. 153 of 184 with upstream's saturable transformer ({@code 9c80dbe9}), its core EMTP's non-linear inductance.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -74,6 +74,7 @@ class EmtpExampleCoverageTest {
             "createCoupledLineShuntBench(true, true)",
             "createThreeBusNetworkWithTransformerAndEmtExtensions",
             "createThreeBusNetworkWithTransformerMagnetizingBranchAndTap",
+            "createSaturableTransformerBehindOpenSwitch",
             "createTwoBusNetworkWithAc1A",
             "createTwoBusNetworkWithAc6A",
             "createTwoBusNetworkWithAc8B",
