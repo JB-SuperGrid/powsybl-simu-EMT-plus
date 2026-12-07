@@ -680,18 +680,18 @@ class EmtpBlackBoxTest {
 
     /*
      * The grid-forming comparisons since the current is turned on the limit's circle toward (E - v) / Zv's direction (upstream's
-     * 6f9178d1, gfm_vsc and gfm_converter 1.4.0, EmtpGridFormingControls): the black box and its white control drift further apart where
-     * the limit is reached and in the swing after it - the black box's P and Q unfiltered and its rule switched on its last step's
-     * state, the white control's through its 1 ms lag and solved with the network's step -, as upstream measured in ATP, Xyce and
-     * Kestrel (its tolerances 1.5 times its gaps). Measured 2026-12-06 in EMTP, worst of the three benches: the bus voltages 9.6e-4 in
-     * the fault (B2B, 3.3e-4 before), 2.6e-5 out of it; VSC2's P 1.8e-2 in the fault (2.9e-3 before), VSC1's P 1.0e-2 in the swing at
-     * 0.77 s; VSC2's Q 1.24e-2 through an out-of-phase reclosing (5.5e-3 before). Each held to 1.5 times its gap.
+     * 6f9178d1, gfm_vsc and gfm_converter 1.4.0, EmtpGridFormingControls), the white control's virtual admittance stepped as the DLL's -
+     * its rates, its limit and its reference from the state a step back. Measured 2026-12-07 in EMTP, worst of the three benches: the
+     * bus voltages 1.9e-4 in the fault, 2e-5 out of it; the means 1.7e-3 in the fault (VSC2's Q), VSC1's P 9.4e-3 in the core control's
+     * swing at 0.77 s; VSC2's Q 1.14e-2 through an out-of-phase reclosing - the black box's P and Q unfiltered, the white control's
+     * through its 1 ms lag, upstream's Xyce held to 1.7e-2 there. Each held to 1.5 times its gap. Solved within the step instead, the
+     * white control's current on the circle drifted from the DLL's: 9.6e-4, 1.8e-2 and 1.24e-2 (2026-12-06).
      */
-    private static final double GRID_FORMING_VOLTAGE = 4e-5;
-    private static final double GRID_FORMING_FAULT_VOLTAGE = 1.5e-3;
+    private static final double GRID_FORMING_VOLTAGE = 3e-5;
+    private static final double GRID_FORMING_FAULT_VOLTAGE = 3e-4;
     private static final double GRID_FORMING_MEAN = 1.5e-2;
-    private static final double GRID_FORMING_FAULT_MEAN = 2.7e-2;
-    private static final double GRID_FORMING_RECLOSING_MEAN = 1.9e-2;
+    private static final double GRID_FORMING_FAULT_MEAN = 2.6e-3;
+    private static final double GRID_FORMING_RECLOSING_MEAN = 1.7e-2;
 
     /** Phase A of VSC2's bus, the grid-forming converter's, as upstream's solver tests fault it. */
     private static final BusFault GRID_FORMING_FAULT = new BusFault("FLTA", "B2", 'A', 0.3, 0.35, FaultClearing.AT_CURRENT_ZERO);
@@ -702,9 +702,10 @@ class EmtpBlackBoxTest {
      * faulted from 0.3 to 0.35 s; held as Kestrel holds them out of the fault, but the bus voltages within 2e-5 and, in the fault, as the
      * grid-following DLL ({@link #theReferenceBlackBoxConverterControlRunsAsItsWhiteModel}): its indices turned a step on.
      *
-     * <p>Run 2026-12-06 (DLLs 1.4.0, the current limit's direction upstream's {@code 6f9178d1}): the bus voltages 2.1e-8 before the fault,
-     * 9.6e-4 in it, 2e-5 just after, 2.6e-5 at 0.77 s; VSC2's P 3.2e-6 before, 3.3e-3 in the fault, 6e-3 in its virtual machine's swing at
-     * 0.77 s - VSC1's 1e-2 there -, its Q 9.1e-3 in the fault - the black box's unfiltered.
+     * <p>Run 2026-12-07 (DLLs 1.4.0, the current limit's direction upstream's {@code 6f9178d1}, the virtual admittance stepped as the
+     * DLL's): the bus voltages 2.1e-8 before the fault, 1.9e-4 in it, 1.6e-5 just after, 2e-5 at 0.77 s; VSC2's P 3.2e-6 before, 1.3e-3
+     * in the fault, 2.2e-3 in its virtual machine's swing at 0.77 s - VSC1's 9.4e-3 there -, its Q 1.5e-3 in the fault - the black box's
+     * unfiltered.
      */
     @Test
     @Tag("emtp")
@@ -717,8 +718,8 @@ class EmtpBlackBoxTest {
      * EMTP: example 3's whole grid-forming control - its steady-state current limit, its transient damping, its DC voltage droop - as this
      * backend writes it from the flat files and as {@code gfm_vsc_win32.dll}, phase A of B2 faulted from 0.3 to 0.35 s; held as the core's.
      *
-     * <p>Run 2026-12-06: the bus voltages 9.7e-9 before the fault, 6.6e-4 in it, 2e-5 just after, 1e-5 at 0.77 s; VSC2's P 4.9e-6 before,
-     * 1.8e-2 in the fault, 9.8e-4 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 5.2e-3 just after it.
+     * <p>Run 2026-12-07: the bus voltages 9.6e-9 before the fault, 1.8e-4 in it, 9.1e-6 just after, 8.1e-7 at 0.77 s; VSC2's P 4.9e-6
+     * before, 9.1e-4 in the fault, 1.3e-4 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 8.3e-4 just after it.
      */
     @Test
     @Tag("emtp")
@@ -731,7 +732,7 @@ class EmtpBlackBoxTest {
      * in EMTP: the island bench's BRK2 opened at 0.3 s, VSC2 left alone with its load under its whole grid-forming control, as {@code
      * gfm_vsc_win32.dll} and as the flat files give it, run 2 s; held as Kestrel holds them.
      *
-     * <p>Run 2026-12-06: B2A within 6.5e-6, the means 7.4e-5 - Kestrel's 3.1e-7 and 8.7e-5 (2026-11-30).
+     * <p>Run 2026-12-07: B2A within 9.7e-6, the means 1.9e-5 - Kestrel's 3.1e-7 and 8.7e-5 (2026-11-30).
      */
     @Test
     @Tag("emtp")
@@ -744,8 +745,8 @@ class EmtpBlackBoxTest {
      * BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, run 1.6 s; the means held as Kestrel holds them, but through the
      * reclosing's 200 ms rather than 100: VSC1's P is still 2e-3 off at 0.92-0.94 s, VSC2's swing settling back in step with the grid.
      *
-     * <p>Run 2026-12-06: B2A within 6.5e-6 throughout; the means 1.2e-2 in the period after the reclosing - VSC2's Q, the black box's
-     * unfiltered, the white control's through its 1 ms lag -, 2.5e-4 out of it.
+     * <p>Run 2026-12-07: B2A within 9.7e-6 throughout; the means 1.13e-2 in the period after the reclosing - VSC2's Q, the black box's
+     * unfiltered, the white control's through its 1 ms lag -, 1.9e-4 out of it.
      */
     @Test
     @Tag("emtp")
@@ -761,9 +762,9 @@ class EmtpBlackBoxTest {
      * phase A of B2 faulted from 0.3 to 0.35 s; held as the whole control's DLL ({@link
      * #theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel}).
      *
-     * <p>Run 2026-12-06: the bus voltages 1.1e-8 before the fault, 6.6e-4 in it, 1.8e-5 just after, 1e-5 at 0.77 s; VSC2's P 4.9e-6
-     * before, 1.8e-2 in the fault, 1.1e-3 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 5.4e-3 just after it; VSC1's P 9.3e-3 in the
-     * fault - the control's DLL's 8.5e-3.
+     * <p>Run 2026-12-07: the bus voltages 1.1e-8 before the fault, 1.7e-4 in it, 7.6e-6 just after, 6.5e-7 at 0.77 s; VSC2's P 4.9e-6
+     * before, 9.2e-4 in the fault, 2.1e-4 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 1e-3 just after it; VSC1's P 6.2e-4 in the
+     * fault - the control's DLL's 1.4e-4.
      */
     @Test
     @Tag("emtp")
@@ -776,7 +777,7 @@ class EmtpBlackBoxTest {
      * EMTP: the island bench's BRK2 opened at 0.3 s, VSC2 whole as {@code gfm_converter_win32.dll}, run 2 s; held as the whole control's
      * DLL ({@link #theReferenceBlackBoxGridFormingControlCarriesTheIslandAsItsWhiteModel}).
      *
-     * <p>Run 2026-12-06: B2A within 5.7e-6, the means 5.2e-5.
+     * <p>Run 2026-12-07: B2A within 8.9e-6, the means 1.2e-4.
      */
     @Test
     @Tag("emtp")
@@ -789,7 +790,7 @@ class EmtpBlackBoxTest {
      * fabd4f11}) in EMTP: BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, VSC2 whole as {@code gfm_converter_win32.dll}, run
      * 1.6 s; held as the whole control's DLL ({@link #theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel}).
      *
-     * <p>Run 2026-12-06: B2A within 5.7e-6 throughout; the means 1.2e-2 through the reclosing, 2.8e-4 out of it.
+     * <p>Run 2026-12-07: B2A within 8.9e-6 throughout; the means 1.14e-2 through the reclosing, 2.1e-4 out of it.
      */
     @Test
     @Tag("emtp")
