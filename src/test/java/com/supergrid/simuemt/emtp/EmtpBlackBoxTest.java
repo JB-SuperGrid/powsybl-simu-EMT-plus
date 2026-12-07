@@ -249,13 +249,13 @@ class EmtpBlackBoxTest {
     /**
      * Upstream's {@code KestrelBlackBoxSolverTest#theReferenceBlackBoxConverterControlRunsAsItsWhiteModel} in EMTP: example 2's VSC1 under
      * the core of its grid-following control as this backend writes it and as {@code gfl_vsc_win32.dll}, phase A of B1 faulted from 0.3 to
-     * 0.35 s; held to each other as Kestrel holds them - the bus voltages within 2e-4, the powers and DC voltages 3e-3, the black box's P
-     * and Q unfiltered, the white control's through its 1 ms lag -, but the bus voltages in the fault within 3e-4: the DLL's indices,
+     * 0.35 s; held to each other as Kestrel holds them - the bus voltages within 2e-4, the powers and DC voltages 3e-3, P and Q as drawn
+     * on both sides ({@link #instantaneous}) -, but the bus voltages in the fault within 3e-4: the DLL's indices,
      * turned a step on in alpha-beta ({@link EmtpBlackBoxes#converterControl}), turn the fault's negative sequence the wrong way, as
      * upstream's ATP, PSCAD and Xyce turn it (Xyce 2.5e-4).
      *
      * <p>Run 2026-11-22: the bus voltages 1.5e-8 before the fault, 2.6e-4 in it, 2.4e-6 just after, 3e-7 at 0.77 s; VSC1's P and Q 1e-6
-     * before, 2.5e-3 in the fault, 1.3e-5 at 0.77 s.
+     * before, 2.5e-3 in the fault, 1.3e-5 at 0.77 s - 2.4e-3 in the fault as drawn (2026-12-07).
      */
     @Test
     @Tag("emtp")
@@ -277,8 +277,8 @@ class EmtpBlackBoxTest {
                 softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(tolerance * expected));
             }
             for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_VDC")) {
-                double expected = white.mean("control:" + signal, window[0], window[1]);
-                double actual = blackBox.mean("control:" + signal, window[0], window[1]);
+                double expected = white.mean(instantaneous(signal), window[0], window[1]);
+                double actual = blackBox.mean(instantaneous(signal), window[0], window[1]);
                 System.out.printf(Locale.ROOT, "%s %.2f-%.2f s: white %.6f, black box %+.2e%n", signal, window[0], window[1], expected, actual - expected);
                 softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1]).isCloseTo(expected, within(3e-3));
             }
@@ -681,17 +681,18 @@ class EmtpBlackBoxTest {
     /*
      * The grid-forming comparisons since the current is turned on the limit's circle toward (E - v) / Zv's direction (upstream's
      * 6f9178d1, gfm_vsc and gfm_converter 1.4.0, EmtpGridFormingControls), the white control's virtual admittance stepped as the DLL's -
-     * its rates, its limit and its reference from the state a step back. Measured 2026-12-07 in EMTP, worst of the three benches: the
-     * bus voltages 1.9e-4 in the fault, 2e-5 out of it; the means 1.7e-3 in the fault (VSC2's Q), VSC1's P 9.4e-3 in the core control's
-     * swing at 0.77 s; VSC2's Q 1.14e-2 through an out-of-phase reclosing - the black box's P and Q unfiltered, the white control's
-     * through its 1 ms lag, upstream's Xyce held to 1.7e-2 there. Each held to 1.5 times its gap. Solved within the step instead, the
-     * white control's current on the circle drifted from the DLL's: 9.6e-4, 1.8e-2 and 1.24e-2 (2026-12-06).
+     * its rates, its limit and its reference from the state a step back -, P and Q compared as drawn instantaneously on both sides
+     * ({@link #instantaneous}). Measured 2026-12-07 in EMTP, worst of the three benches: the bus voltages 1.9e-4 in the fault, 2e-5 out
+     * of it; the means 1.7e-3 in the fault (VSC2's Q), VSC1's P 9.3e-3 in the core control's swing at 0.77 s; 5.2e-4 through an
+     * out-of-phase reclosing, where upstream's Xyce, comparing the white control's lagged P and Q, is held to 1.7e-2. Each held to 1.5
+     * times its gap. Solved within the step instead, the white control's current on the circle drifted from the DLL's: 9.6e-4, 1.8e-2
+     * and, lagged, 1.24e-2 (2026-12-06).
      */
     private static final double GRID_FORMING_VOLTAGE = 3e-5;
     private static final double GRID_FORMING_FAULT_VOLTAGE = 3e-4;
     private static final double GRID_FORMING_MEAN = 1.5e-2;
     private static final double GRID_FORMING_FAULT_MEAN = 2.6e-3;
-    private static final double GRID_FORMING_RECLOSING_MEAN = 1.7e-2;
+    private static final double GRID_FORMING_RECLOSING_MEAN = 8e-4;
 
     /** Phase A of VSC2's bus, the grid-forming converter's, as upstream's solver tests fault it. */
     private static final BusFault GRID_FORMING_FAULT = new BusFault("FLTA", "B2", 'A', 0.3, 0.35, FaultClearing.AT_CURRENT_ZERO);
@@ -703,9 +704,9 @@ class EmtpBlackBoxTest {
      * grid-following DLL ({@link #theReferenceBlackBoxConverterControlRunsAsItsWhiteModel}): its indices turned a step on.
      *
      * <p>Run 2026-12-07 (DLLs 1.4.0, the current limit's direction upstream's {@code 6f9178d1}, the virtual admittance stepped as the
-     * DLL's): the bus voltages 2.1e-8 before the fault, 1.9e-4 in it, 1.6e-5 just after, 2e-5 at 0.77 s; VSC2's P 3.2e-6 before, 1.3e-3
-     * in the fault, 2.2e-3 in its virtual machine's swing at 0.77 s - VSC1's 9.4e-3 there -, its Q 1.5e-3 in the fault - the black box's
-     * unfiltered.
+     * DLL's, P and Q compared as drawn): the bus voltages 2.1e-8 before the fault, 1.9e-4 in it, 1.6e-5 just after, 2e-5 at 0.77 s;
+     * VSC2's P 3.5e-6 before, 1.6e-3 in the fault, 1.7e-3 in its virtual machine's swing at 0.77 s - VSC1's 9.3e-3 there -, its Q 1.5e-3
+     * in the fault.
      */
     @Test
     @Tag("emtp")
@@ -718,8 +719,8 @@ class EmtpBlackBoxTest {
      * EMTP: example 3's whole grid-forming control - its steady-state current limit, its transient damping, its DC voltage droop - as this
      * backend writes it from the flat files and as {@code gfm_vsc_win32.dll}, phase A of B2 faulted from 0.3 to 0.35 s; held as the core's.
      *
-     * <p>Run 2026-12-07: the bus voltages 9.6e-9 before the fault, 1.8e-4 in it, 9.1e-6 just after, 8.1e-7 at 0.77 s; VSC2's P 4.9e-6
-     * before, 9.1e-4 in the fault, 1.3e-4 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 8.3e-4 just after it.
+     * <p>Run 2026-12-07: the bus voltages 9.6e-9 before the fault, 1.8e-4 in it, 9.1e-6 just after, 8.1e-7 at 0.77 s; VSC2's P 7.6e-7
+     * before, 5e-4 in the fault, 4.5e-5 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 8.3e-4 just after it.
      */
     @Test
     @Tag("emtp")
@@ -745,8 +746,8 @@ class EmtpBlackBoxTest {
      * BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, run 1.6 s; the means held as Kestrel holds them, but through the
      * reclosing's 200 ms rather than 100: VSC1's P is still 2e-3 off at 0.92-0.94 s, VSC2's swing settling back in step with the grid.
      *
-     * <p>Run 2026-12-07: B2A within 9.7e-6 throughout; the means 1.13e-2 in the period after the reclosing - VSC2's Q, the black box's
-     * unfiltered, the white control's through its 1 ms lag -, 1.9e-4 out of it.
+     * <p>Run 2026-12-07: B2A within 9.7e-6 throughout; the means 5.2e-4 in the period after the reclosing, 1.9e-4 out of it - 1.13e-2
+     * there, VSC2's Q, with the white control's lagged P and Q.
      */
     @Test
     @Tag("emtp")
@@ -762,9 +763,9 @@ class EmtpBlackBoxTest {
      * phase A of B2 faulted from 0.3 to 0.35 s; held as the whole control's DLL ({@link
      * #theWholeReferenceBlackBoxGridFormingControlRunsAsItsWhiteModel}).
      *
-     * <p>Run 2026-12-07: the bus voltages 1.1e-8 before the fault, 1.7e-4 in it, 7.6e-6 just after, 6.5e-7 at 0.77 s; VSC2's P 4.9e-6
-     * before, 9.2e-4 in the fault, 2.1e-4 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 1e-3 just after it; VSC1's P 6.2e-4 in the
-     * fault - the control's DLL's 1.4e-4.
+     * <p>Run 2026-12-07: the bus voltages 1.1e-8 before the fault, 1.7e-4 in it, 7.6e-6 just after, 6.5e-7 at 0.77 s; VSC2's P 7.7e-7
+     * before, 5.2e-4 in the fault, 3.4e-5 at 0.77 s, its Q 1.7e-3 in the fault, its DC voltage 1e-3 just after it; VSC1's P 6.2e-4 in the
+     * fault - the control's DLL's 1.6e-4.
      */
     @Test
     @Tag("emtp")
@@ -790,7 +791,7 @@ class EmtpBlackBoxTest {
      * fabd4f11}) in EMTP: BRK2 opened at 0.3 s and closed again at 0.8 s, out of phase, VSC2 whole as {@code gfm_converter_win32.dll}, run
      * 1.6 s; held as the whole control's DLL ({@link #theReferenceBlackBoxGridFormingControlRidesAnOutOfPhaseReclosingAsItsWhiteModel}).
      *
-     * <p>Run 2026-12-07: B2A within 8.9e-6 throughout; the means 1.14e-2 through the reclosing, 2.1e-4 out of it.
+     * <p>Run 2026-12-07: B2A within 8.9e-6 throughout; the means 5e-4 through the reclosing, 2.1e-4 out of it.
      */
     @Test
     @Tag("emtp")
@@ -805,6 +806,13 @@ class EmtpBlackBoxTest {
         Network network = ExampleNetworks.readVscBench("vsc-monopole-island" + variant, EmtExtensionsXmlReader::readNetwork);
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         return network;
+    }
+
+    /** {@code signal}'s recorded column - a converter's P and Q as drawn instantaneously ({@code control:<id>_PN}, {@code _QN}): the black
+     * box's own are unfiltered, the white control's measured ones through its 1 ms lag, whose share of a 10 ms mean through a power step
+     * (5.8e-2 of VSC2's P at the fault's onset, 1.1e-2 of its Q after a reclosing, 2026-12-07) the comparison would otherwise hold. */
+    private static String instantaneous(String signal) {
+        return "control:" + (signal.endsWith("_P") || signal.endsWith("_Q") ? signal + "N" : signal);
     }
 
     /** The island bench's {@code events} run to {@code runEnd}, the black box {@code blackBoxVariant} against the white control, every 20
@@ -832,7 +840,7 @@ class EmtpBlackBoxTest {
             worstVoltage = Math.max(worstVoltage, gap);
             softly.assertThat(gap).as("|B2A| from %.2f s", start).isLessThan(voltage);
             for (String signal : List.of("VSC2_P", "VSC2_Q", "VSC1_P", "VSC1_VDC")) {
-                double difference = Math.abs(blackBox.mean("control:" + signal, start, end) - white.mean("control:" + signal, start, end));
+                double difference = Math.abs(blackBox.mean(instantaneous(signal), start, end) - white.mean(instantaneous(signal), start, end));
                 if (reclosed) {
                     worstReclosing = Math.max(worstReclosing, difference);
                 } else {
@@ -910,8 +918,8 @@ class EmtpBlackBoxTest {
      * upstream's {@code blackbox-modulation-dc-floor}), the EMF the control commands, as the white control's. Over the DC voltage itself,
      * the EMF a fraction of the command below the floor, VSC1's P rose to 2.9 pu and the run diverged 12 ms in.
      *
-     * <p>Run 2026-12-06: the bus voltages within 4.8e-5 of the white control, the means 2.8e-2 (VSC2's P just after the fault, the white
-     * control's 1 ms lag), 3e-3 from 0.52 s.
+     * <p>Run 2026-12-07: the bus voltages within 4.8e-5 of the white control, the means 5.1e-3 (VSC2's DC voltage just after the fault) -
+     * 2.8e-2 with the white control's lagged P (2026-12-06).
      */
     @Test
     @Tag("emtp")
@@ -930,8 +938,10 @@ class EmtpBlackBoxTest {
 
     /**
      * The deblocked benches' tolerances: the bus voltages' fundamentals, relative; the converters' powers' and DC voltages' 20 ms means, pu
-     * - upstream's ATP's 3e-2, the black box's P and Q unfiltered, the white control's through its 1 ms measurement lag, a bridge left to
-     * its diodes measured meanwhile.
+     * - upstream's ATP's 3e-2, a bridge left to its diodes measured meanwhile -, P and Q as drawn on both sides ({@link #instantaneous}).
+     *
+     * <p>Run 2026-12-07: {@code gfl_vsc}, VSC2's P 1.85e-2 along VSC1's ramp after the deblocking; protected, 2.9e-3 (VSC1's DC voltage
+     * after the restart); {@code gfm_vsc} and {@code gfm_converter}, 1.2e-3 (VSC2's DC voltage). With the white control's lagged P and Q:
      *
      * <p>Run 2026-12-03, behind the converter transformers: {@code gfl_vsc}, the bus voltages 8.1e-5, VSC2's P 2.3e-2 just after the
      * deblocking, VSC1's 1.4e-2 along its ramp; protected, 4.3e-5 and 2.2e-2 (VSC1's P just after the restart); {@code gfm_vsc} and {@code
@@ -960,8 +970,8 @@ class EmtpBlackBoxTest {
                 softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(voltage * expected));
             }
             for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC")) {
-                double expected = white.mean("control:" + signal, window[0], window[1]);
-                double actual = blackBox.mean("control:" + signal, window[0], window[1]);
+                double expected = white.mean(instantaneous(signal), window[0], window[1]);
+                double actual = blackBox.mean(instantaneous(signal), window[0], window[1]);
                 System.out.printf(Locale.ROOT, "%s %s %.2f-%.2f s: white %.6f, black box %+.2e%n", name, signal, window[0], window[1], expected, actual - expected);
                 softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1]).isCloseTo(expected, within(mean));
             }
@@ -991,9 +1001,8 @@ class EmtpBlackBoxTest {
                 softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(tolerance * expected));
             }
             for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC")) {
-                // The black box's P and Q unfiltered, the white control's through its 1 ms measurement lag.
-                double expected = white.mean("control:" + signal, window[0], window[1]);
-                double actual = blackBox.mean("control:" + signal, window[0], window[1]);
+                double expected = white.mean(instantaneous(signal), window[0], window[1]);
+                double actual = blackBox.mean(instantaneous(signal), window[0], window[1]);
                 System.out.printf(Locale.ROOT, "%s %s %.2f-%.2f s: white %.6f, black box %+.2e%n", name, signal, window[0], window[1], expected, actual - expected);
                 softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1]).isCloseTo(expected, within(inFault ? GRID_FORMING_FAULT_MEAN : GRID_FORMING_MEAN));
             }
