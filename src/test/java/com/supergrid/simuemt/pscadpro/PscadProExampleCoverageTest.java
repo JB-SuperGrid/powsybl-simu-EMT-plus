@@ -73,7 +73,7 @@ import static org.assertj.core.api.Assertions.within;
  *
  * <p>Each written from its intermediate network, as upstream's coverage tests are since its {@code 786dbe0e}: {@code
  * vsc-monopole-infinite-buses-2-described-transformers}' converters made again behind the transformers they describe, past PSCAD Free's
- * fifteen nodes with their valve buses.
+ * fifteen nodes with their valve buses: 20 electrical nodes, six three-phase ones and its two DC poles.
  *
  * <p>Run 2026-12-06: the described-transformer bench, buses within 4.2e-5 pu, converters' powers within 2e-6 pu, DC voltages within
  * 6.7e-6 pu; {@code vsc-monopole-3}, nothing to complete, as before.
@@ -188,8 +188,9 @@ class PscadProExampleCoverageTest {
             double dcTolerance = taken.contains(poles.get(id)) ? DC_VOLTAGE_TOLERANCE : DROOP_SHARED_DC_VOLTAGE_TOLERANCE;
             softly.assertThat(vdc).as("%s: %s's DC voltage at the end against the load flow's, pu", example, id).isCloseTo(0.0, within(dcTolerance));
         }
-        System.out.printf(Locale.ROOT, "%s: %d nodes; buses within %.1e pu, converters' powers within %.1e pu, DC voltages within %.1e pu%n", example,
-                circuit.nodes().size(), worstBus, worstPower, worstDc);
+        // PSCAD's count, which its Free edition limits to 15: three per three-phase node, one per single-phase one.
+        System.out.printf(Locale.ROOT, "%s: %d electrical nodes (%d three-phase); buses within %.1e pu, converters' powers within %.1e pu, DC voltages"
+                + " within %.1e pu%n", example, circuit.electricalNodeCount(), circuit.nodes().size(), worstBus, worstPower, worstDc);
         softly.assertAll();
     }
 
