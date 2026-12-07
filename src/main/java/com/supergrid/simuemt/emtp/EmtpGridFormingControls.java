@@ -123,11 +123,18 @@ final class EmtpGridFormingControls {
         String dState = id + "_GXD";
         String qState = id + "_GXQ";
         double rate = omega / xv;
+        // Read a step back, as gfm_vsc's explicit step reads it: its rates, its limit and its reference from the state integrated at
+        // the last step. EMTP solving the loop within the step instead, the current on the limit's circle drifted from the DLL's -
+        // VSC2's P 1.8e-2 off it through a fault, 9e-4 so.
+        String dLast = id + "_GXDZ";
+        String qLast = id + "_GXQZ";
+        devices.add(lastStep(dLast, dState, -id0));
+        devices.add(lastStep(qLast, qState, -iq0));
         String dRaw = id + "_GXDW";
         String qRaw = id + "_GXQW";
-        devices.add(function(dRaw, dRaw, List.of(emf, vd, dState, qState, speed), 0.0,
+        devices.add(function(dRaw, dRaw, List.of(emf, vd, dLast, qLast, speed), 0.0,
                 "(u[1]-u[2]-(" + number(rv) + ")*u[3]+(" + number(xv) + ")*u[5]*u[4])*" + number(rate)));
-        devices.add(function(qRaw, qRaw, List.of(vq, qState, dState, speed), 0.0,
+        devices.add(function(qRaw, qRaw, List.of(vq, qLast, dLast, speed), 0.0,
                 "(-u[1]-(" + number(rv) + ")*u[2]-(" + number(xv) + ")*u[4]*u[3])*" + number(rate)));
         // Integrated within the current limit's circle, as upstream's (its 6f9178d1, gfm_vsc 1.4.0): on it, while the rate points out, the
         // state turned toward (E - v) / Zv's direction - the error (E - v) / Zv - i's tangential part, on the rate's gain |Zv| ws / Xv -,
@@ -135,24 +142,24 @@ final class EmtpGridFormingControls {
         // island. Gated by the running flag after it (freeze, on the integrators' inputs), as ATP's raw rates and error are.
         double maxCurrent = control.getCurrentLimit().maxCurrent();
         String onCircle = id + "_GXON";
-        devices.add(function(onCircle, onCircle, List.of(dRaw, qRaw, dState, qState), 0.0,
+        devices.add(function(onCircle, onCircle, List.of(dRaw, qRaw, dLast, qLast), 0.0,
                 step("SQRT(u[3]*u[3]+u[4]*u[4])-(" + number(maxCurrent) + ")") + "*"
                         + step("u[1]*u[3]+u[2]*u[4]-" + number(MEASUREMENT_EPS))));
         String impedance = "(" + number(rv * rv) + "+(" + number(xv) + "*u[5])*(" + number(xv) + "*u[5]))";
         String errorGain = number(Math.hypot(rv, xv) * omega / xv);
         String dError = id + "_GXGD";
         String qError = id + "_GXGQ";
-        devices.add(function(dError, dError, List.of(emf, vd, vq, dState, speed), 0.0,
+        devices.add(function(dError, dError, List.of(emf, vd, vq, dLast, speed), 0.0,
                 "(((u[1]-u[2])*(" + number(rv) + ")-u[3]*(" + number(xv) + ")*u[5])/" + impedance + "-u[4])*" + errorGain));
-        devices.add(function(qError, qError, List.of(emf, vd, vq, qState, speed), 0.0,
+        devices.add(function(qError, qError, List.of(emf, vd, vq, qLast, speed), 0.0,
                 "((-u[3]*(" + number(rv) + ")-(u[1]-u[2])*(" + number(xv) + ")*u[5])/" + impedance + "-u[4])*" + errorGain));
         String radial = id + "_GXER";
         String squared = "(u[3]*u[3]+u[4]*u[4])";
         String eps2 = number(MEASUREMENT_EPS * MEASUREMENT_EPS);
-        devices.add(function(radial, radial, List.of(dError, qError, dState, qState), 0.0,
+        devices.add(function(radial, radial, List.of(dError, qError, dLast, qLast), 0.0,
                 "(u[1]*u[3]+u[2]*u[4])/(0.5*(" + squared + "+" + eps2 + "+ABS(" + squared + "-" + eps2 + ")))"));
-        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(onCircle, dError, radial, dState, dRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
-        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(onCircle, qError, radial, qState, qRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
+        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(onCircle, dError, radial, dLast, dRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
+        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(onCircle, qError, radial, qLast, qRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
         devices.add(integrator(dState, dState, id + "_GXDR", 1.0, -id0));
         devices.add(integrator(qState, qState, id + "_GXQR", 1.0, -iq0));
         String magnitude = "SQRT(u[1]*u[1]+u[2]*u[2])";
@@ -161,8 +168,8 @@ final class EmtpGridFormingControls {
         String scale = "0.5*(1+" + ratio + "-ABS(1-" + ratio + "))";
         String dRef = id + "_GRD";
         String qRef = id + "_GRQ";
-        devices.add(function(dRef, dRef, List.of(dState, qState), id0, "-u[1]*" + scale));
-        devices.add(function(qRef, qRef, List.of(dState, qState), iq0, "-u[2]*" + scale));
+        devices.add(function(dRef, dRef, List.of(dLast, qLast), id0, "-u[1]*" + scale));
+        devices.add(function(qRef, qRef, List.of(dLast, qLast), iq0, "-u[2]*" + scale));
 
         // The power reference less the DC voltage's droop; the synchronization on it, pre-synchronised while blocked.
         String reference = control.getDcVoltageDroop().map(droop -> number(initial.activePower()) + "-(" + number(droop.gain()) + ")*(u[3]-("
@@ -392,5 +399,10 @@ final class EmtpGridFormingControls {
         devices.add(integrator(name + "I", name + "I", name + "E", loop.integralGain(), initialOutput));
         devices.add(function(name, name, List.of(name + "E", name + "I"), initialOutput, "(" + number(loop.proportionalGain()) + ")*u[1]+u[2]"));
         return name;
+    }
+
+    /** {@code input} a step back ({@code _c_dlydis}, one step), {@code history} before the first. */
+    private static EmtpSynchronousMachines.Device lastStep(String name, String input, double history) {
+        return new EmtpSynchronousMachines.Device("_c_dlydis", List.of("_c_dlydis;" + name + ";2;2;" + name + "," + input + ",", number(history) + ",1,S1,"));
     }
 }

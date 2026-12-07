@@ -169,8 +169,9 @@ public class EmtpVscFaultAgainstPscadTest {
      * three-phase fault at B2, its bus, by 5 ms windows. PSCAD's fault 4.5 s on from EMTP's: from rest, the virtual machine's slow swing
      * is not settled by 2.3 s (VSC2 4e-3 pu off); still recovering at the end in both, held through to it as through the fault.
      *
-     * <p>Run 2026-12-06 (DLLs 1.4.0, the current limit's direction upstream's {@code 6f9178d1} in both): settled before the fault within
-     * 2.3e-4 pu of PSCAD's; through it and the recovery within 1.15e-2 (VSC2's P), 1.17e-2 (VSC2's Q), the DC voltages 1.1e-3.
+     * <p>Run 2026-12-07 (the current limit's direction upstream's {@code 6f9178d1} in both, EMTP's virtual admittance stepped as the
+     * DLL's): settled before the fault within 2.3e-4 pu of PSCAD's; through it and the recovery within 1.26e-2 (VSC2's P), 4.4e-3 (VSC2's
+     * Q), the DC voltages 5.7e-4.
      */
     @Test
     void aFaultAtAGridFormingConvertersBusRunsInEmtpAsInPscadProfessional() throws IOException {
