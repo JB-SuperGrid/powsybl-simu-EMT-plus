@@ -129,6 +129,27 @@ class EmtpNetlistWriterTest {
             assertThat(Double.parseDouble(fields[0]) / currentBase).as("%s pu of flux", flux).isCloseTo(curve.current(flux), within(1.0e-12));
         }
 
+        // Dyn11, a bank: across the delta winding 1, from its unit's winding to the phase it ends on, on that unit's 400 kV.
+        String dyn11 = Files.readString(EmtpNetlistWriter.write(EmtpTransformerSaturationTest.dyn11Bench(), tempDir.resolve("dyn11"), SETTINGS),
+                StandardCharsets.UTF_8);
+        List<String> dyn11Lines = dyn11.lines().toList();
+        int unitA = java.util.stream.IntStream.range(0, dyn11Lines.size()).filter(k -> dyn11Lines.get(k).startsWith("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,B2B"))
+                .findFirst().orElseThrow();
+        assertThat(dyn11Lines.get(unitA)).doesNotEndWith(",,");
+        String[] rated = dyn11Lines.get(unitA + 2 + EmtpTransformerSaturations.FLUX_SAMPLES.length + 1).trim().split("\\s+");
+        double deltaFluxBase = Math.sqrt(2.0) * 400.0e3 / (2.0 * Math.PI * 50.0);
+        double deltaCurrentBase = Math.sqrt(2.0) * 100.0e6 / 3.0 / 400.0e3;
+        assertThat(Double.parseDouble(rated[1]) / deltaFluxBase).as("the first positive sample's flux, pu").isCloseTo(0.05, within(1.0e-12));
+        assertThat(Double.parseDouble(rated[0]) / deltaCurrentBase).as("its current, pu").isCloseTo(curve.current(0.05), within(1.0e-12));
+        // A three-limb core, its tank path a third winding of each unit: refused, as upstream's backends refuse it.
+        Network threeLimb = ExampleNetworks.createSaturableTransformerBehindOpenSwitch();
+        threeLimb.getTwoWindingsTransformer("T2B_3").newExtension(com.powsybl.iidm.network.extensions.TwoWindingsTransformerFortescueAdder.class)
+                .withFreeFluxes(false).withRz(2.0).withXz(20.0).withConnectionType1(com.powsybl.iidm.network.extensions.WindingConnectionType.Y_GROUNDED)
+                .withConnectionType2(com.powsybl.iidm.network.extensions.WindingConnectionType.Y_GROUNDED).add();
+        Network threeLimbReady = ExampleNetworks.withLoadFlow(threeLimb);
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeLimbReady, tempDir.resolve("three-limb"), SETTINGS)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("transformer 'T2B_3': its core saturation (transformerSaturation) is not supported by the EMTP backend yet");
+
         Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createFourBusNetworkWithThreeWindingsTransformer());
         var transformer = threeWindings.getThreeWindingsTransformers().iterator().next();
         transformer.addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.1));
