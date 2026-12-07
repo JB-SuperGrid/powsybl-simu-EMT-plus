@@ -140,9 +140,11 @@
             <id>pscad</id>
             <properties>
                 <simuemt.plus.tests.excluded.pscad>none</simuemt.plus.tests.excluded.pscad>
-                <!-- Two test JVMs side by side, each in target/fork-<n>: its runs under target/fork-<n>/target, no two classes' folders
-                     shared. Two PSCAD Professional instances run licensed side by side (checked 2026-12-06, 3.3 GB the pair). -->
-                <simuemt.plus.tests.forks>2</simuemt.plus.tests.forks>
+                <!-- Three test JVMs side by side, each in target/fork-<n>: its runs under target/fork-<n>/target, no two classes' folders
+                     shared. Three PSCAD Professional instances run licensed side by side: the full -Ppscad,emtp run of 2026-12-07 took
+                     2 h 16 (3 h 30 on two), memory the limit - IEEE 39's fork alone up to 5.8 GB. -Dsimuemt.plus.tests.forks=2 when the
+                     machine is busy. -->
+                <simuemt.plus.tests.forks>3</simuemt.plus.tests.forks>
                 <simuemt.plus.tests.directory>${project.build.directory}/fork-${surefire.forkNumber}</simuemt.plus.tests.directory>
             </properties>
         </profile>
@@ -151,8 +153,8 @@
             <id>emtp</id>
             <properties>
                 <simuemt.plus.tests.excluded.emtp>none</simuemt.plus.tests.excluded.emtp>
-                <!-- As -Ppscad's: two test JVMs, each in its own folder. -->
-                <simuemt.plus.tests.forks>2</simuemt.plus.tests.forks>
+                <!-- As -Ppscad's: three test JVMs, each in its own folder. -->
+                <simuemt.plus.tests.forks>3</simuemt.plus.tests.forks>
                 <simuemt.plus.tests.directory>${project.build.directory}/fork-${surefire.forkNumber}</simuemt.plus.tests.directory>
             </properties>
         </profile>
