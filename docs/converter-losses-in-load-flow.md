@@ -10,6 +10,10 @@ upstream `cbd50a7c`, its `DcLossBalance` gives each pole's loss-taking V_DC conv
 actually deliver plus every phase reactor's `R |i|^2`, and `PscadProExampleCoverageTest` holds those converters to it within
 2e-4 pu (7.2e-5 at most measured, 2026-11-28). What follows would make the load flow itself right, for every backend's start.
 
+Since upstream's intermediate network (`EmtIntermediateNetwork`, 2026-12-06), the iteration ruled out below has a home there: a
+completion setting each converter's idle loss to its reactor's, refined over load flow 2's passes and taken off after the export.
+Proposed to upstream as a note, 2026-12-07: [upstream-phase-reactor-losses.md](upstream-phase-reactor-losses.md).
+
 ## The gap
 
 Every EMT backend starts an averaged converter (VSC or MMC) from the load flow, behind a phase reactor `R + jX`
