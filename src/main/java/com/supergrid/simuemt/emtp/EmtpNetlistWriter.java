@@ -26,6 +26,7 @@ import com.powsybl.iidm.network.extensions.ThreeWindingsTransformerPhaseAngleClo
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerFortescue;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerPhaseAngleClock;
 import com.powsybl.iidm.network.extensions.WindingConnectionType;
+import com.powsybl.simuemt.extensions.EmtSupportedModels;
 import com.powsybl.simuemt.extensions.GeneratorModel;
 import com.powsybl.simuemt.extensions.LoadModel;
 import com.powsybl.simuemt.extensions.arrester.ArresterPlacement;
@@ -71,6 +72,7 @@ import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusGeneratorModel;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusLoadModel;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusModel;
 import com.powsybl.simuemt.extensions.line.BergeronLineModel;
+import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -1084,12 +1086,15 @@ public final class EmtpNetlistWriter {
         Stream.of(network.getLineStream(), network.getTwoWindingsTransformerStream(), network.getThreeWindingsTransformerStream())
                 .flatMap(s -> s.map(c -> (Identifiable<?>) c))
                 .forEach(c -> c.getExtensions().stream()
-                        .filter(e -> !(e instanceof BergeronLineModel || e instanceof ZnOArresterModel<?>
+                        .filter(e -> !(e instanceof BergeronLineModel || e instanceof ZnOArresterModel<?> || e instanceof TransformerSaturation<?>
                                 || e instanceof LineFortescue
                                 || e instanceof TwoWindingsTransformerFortescue || e instanceof ThreeWindingsTransformerFortescue
                                 || e instanceof TwoWindingsTransformerPhaseAngleClock || e instanceof ThreeWindingsTransformerPhaseAngleClock))
                         .forEach(e -> reasons.add("'" + c.getId() + "' has a " + e.getClass().getSimpleName().replace("Impl", "")
                                 + ", which is not written yet")));
+        // A transformer's saturable core, upstream's since its 3f8bfe36, refused by name as its backends refuse it until they write
+        // its compensating current - and the extension on anything but a transformer, which has no core.
+        EmtSupportedModels.saturationReasons(network, "EMTP").forEach(reason -> reasons.add(reason.strip().substring(2)));
         for (Line line : network.getLines()) {
             if (line.getExtension(LineFortescue.class) != null && line.getExtension(BergeronLineModel.class) == null) {
                 CoupledLineParameters.unsupportedReasons(line).forEach(reason -> reasons.add("line '" + line.getId() + "': " + reason));

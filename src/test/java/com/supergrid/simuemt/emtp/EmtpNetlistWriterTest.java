@@ -8,6 +8,7 @@ import com.powsybl.commons.PowsyblException;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.event.BusFault;
+import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
@@ -102,6 +103,23 @@ class EmtpNetlistWriterTest {
                 .hasMessageContaining("line 'L1_2' has a shunt conductance");
         assertThatThrownBy(() -> EmtpNetlistWriter.write(twoBus(), tempDir, SETTINGS, List.of(new BusFault("F", "B9", 'A', 0.2, 0.3))))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("fault 'F' is on bus 'B9', which the network has not");
+    }
+
+    /** A transformer's saturable core (upstream's {@code transformerSaturation}, {@code 3f8bfe36}) refused by name, as upstream's backends
+     * refuse it until they write it - not written unsaturated -, and the extension on a line, which has no core. */
+    @Test
+    void refusesASaturableCoreAsUpstreamsBackends(@TempDir Path tempDir) {
+        Network saturated = ExampleNetworks.withLoadFlow(ExampleNetworks.createThreeBusNetworkWithTransformerMagnetizingBranchAndTap());
+        var transformer = saturated.getTwoWindingsTransformers().iterator().next();
+        transformer.addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(saturated, tempDir.resolve("transformer"), SETTINGS)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("transformer '" + transformer.getId() + "': its core saturation (transformerSaturation) is not supported by the"
+                        + " EMTP backend yet")
+                .hasMessageNotContaining("which is not written yet");
+        Network line = twoBus();
+        line.getLine("L1_2").addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(line, tempDir.resolve("line"), SETTINGS)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("line 'L1_2': a transformerSaturation saturates a transformer's core, and it is no transformer");
     }
 
     /**
