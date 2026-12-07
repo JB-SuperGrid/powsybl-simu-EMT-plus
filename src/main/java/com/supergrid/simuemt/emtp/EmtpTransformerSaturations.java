@@ -6,7 +6,6 @@ package com.supergrid.simuemt.emtp;
 
 import com.powsybl.iidm.network.Connectable;
 import com.powsybl.iidm.network.TwoWindingsTransformer;
-import com.powsybl.simuemt.extensions.circuit.TransformerWindings;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturationCurve;
 
@@ -18,14 +17,16 @@ import java.util.List;
  * ({@code _Lnonl}): per phase, in place of the linear magnetizing inductance, from the middle of the T to earth - where the writer hangs
  * the magnetizing branch, and where upstream's PSCAD writer saturates EMTDC's classical unit ({@code 9c80dbe9}) -, its piecewise-linear
  * current-flux characteristic EMTDC's {@code TSAT21} curve ({@link TransformerSaturationCurve}) sampled, the core's whole current, the
- * linear branch's with the saturation's. Its magnetizing current at rated voltage the linear branch's the writer would hang, IIDM's
- * {@code |b|}; flux and current on winding 1's base: {@code sqrt(2) V1 / (sqrt(3) omega)} and {@code sqrt(2) S / (sqrt(3) V1)}.
- * Connected in the steady state on its first segment's slope, the unsaturated core's; no hysteresis, as upstream's.
+ * linear branch's with the saturation's - across winding 1 of each single-phase unit, a delta winding's included. Its magnetizing
+ * current at rated voltage the linear branch's the writer would hang, IIDM's {@code |b|}; flux and current on the unit's winding 1:
+ * {@code sqrt(2) Vw / omega} and {@code sqrt(2) (S / 3) / Vw}, {@code Vw} that winding's voltage - a star one's {@code V1 / sqrt(3)},
+ * a delta one's {@code V1}. Connected in the steady state on its first segment's slope, the unsaturated core's; no hysteresis, as
+ * upstream's.
  *
  * <p>The samples: every 0.05 pu of flux up to 0.8, every 0.01 pu through the knee up to 2.5 - the curve's slope there up to ten
  * times the air core's -, every 0.1 pu up to 4, then 6 and 10 pu, EMTP extending the last segment, the air core's slope by then;
- * the same mirrored. Written for a two-winding transformer star-earthed on both sides with no phase tap changer; the others refused
- * by name, as upstream's backends refuse what they do not write.
+ * the same mirrored. Written on the cores upstream's backends write saturated, a bank of two-winding units ({@link
+ * TransformerSaturation#onTwoWindingBank}, its {@code 13489c9b}); the others refused by name, as theirs.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -37,26 +38,25 @@ final class EmtpTransformerSaturations {
     private EmtpTransformerSaturations() {
     }
 
-    /** Whether the writer writes {@code connectable}'s saturable core: a two-winding transformer with neither winding connections nor
-     * a phase tap changer. */
+    /** Whether the writer writes {@code connectable}'s saturable core: upstream's backends' cores, {@link
+     * TransformerSaturation#onTwoWindingBank}. */
     static boolean written(Connectable<?> connectable) {
-        return connectable instanceof TwoWindingsTransformer transformer && TransformerWindings.of(transformer) == null
-                && transformer.getOptionalPhaseTapChanger().isEmpty();
+        return TransformerSaturation.onTwoWindingBank(connectable);
     }
 
-    /** {@code transformer}'s core curve, {@code magnetizingSusceptance} its linear magnetizing branch's on winding 1, S, its rating
-     * {@code ratedS} MVA at {@code ratedU1} kV. */
-    static TransformerSaturationCurve curve(TwoWindingsTransformer transformer, double magnetizingSusceptance) {
-        double magnetizingCurrent = magnetizingSusceptance * transformer.getRatedU1() * transformer.getRatedU1() / transformer.getRatedS();
+    /** {@code transformer}'s core curve, {@code magnetizingSusceptance} its unit's linear magnetizing branch's across winding 1, S, at
+     * {@code windingKv}, that winding's voltage, kV. */
+    static TransformerSaturationCurve curve(TwoWindingsTransformer transformer, double magnetizingSusceptance, double windingKv) {
+        double magnetizingCurrent = magnetizingSusceptance * windingKv * windingKv / (transformer.getRatedS() / 3.0);
         return transformer.getExtension(TransformerSaturation.class).curve(magnetizingCurrent);
     }
 
-    /** The {@code _Lnonl} data lines of {@code transformer}'s core, on {@code omega}: the initialisation line, scopes of its current and
-     * flux, then the current-flux pairs, A and Wb. */
-    static List<String> data(TwoWindingsTransformer transformer, double magnetizingSusceptance, double omega) {
-        TransformerSaturationCurve curve = curve(transformer, magnetizingSusceptance);
-        double fluxBase = Math.sqrt(2.0) * transformer.getRatedU1() * 1.0e3 / (Math.sqrt(3.0) * omega);
-        double currentBase = Math.sqrt(2.0) * transformer.getRatedS() * 1.0e6 / (Math.sqrt(3.0) * transformer.getRatedU1() * 1.0e3);
+    /** The {@code _Lnonl} data lines of {@code transformer}'s core across its unit's winding 1 of {@code windingKv} kV, on {@code omega}:
+     * the initialisation line, scopes of its current and flux, then the current-flux pairs, A and Wb. */
+    static List<String> data(TwoWindingsTransformer transformer, double magnetizingSusceptance, double windingKv, double omega) {
+        TransformerSaturationCurve curve = curve(transformer, magnetizingSusceptance, windingKv);
+        double fluxBase = Math.sqrt(2.0) * windingKv * 1.0e3 / omega;
+        double currentBase = Math.sqrt(2.0) * transformer.getRatedS() * 1.0e6 / 3.0 / (windingKv * 1.0e3);
         List<String> lines = new ArrayList<>();
         lines.add("1,0,1e-08,,?i,,?f,");
         for (int k = FLUX_SAMPLES.length - 1; k >= 0; k--) {

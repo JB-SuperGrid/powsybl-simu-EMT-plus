@@ -99,7 +99,7 @@ import java.util.stream.Stream;
  *     ({@code _Tr0}, its ratio {@code V2/V1}), half the leakage - IIDM's r/x, a ratio tap changer's step folded in ({@link
  *     TapCorrectedImpedance}) - on each winding, the side-1 half referred to it by {@code (V1/V2)^2}; and, the excitation admittance
  *     referred the other way, a core-loss resistance and a magnetizing inductance from the node between winding 1's leakage and the
- *     ideal unit to earth, where ATP hangs them - a saturable core there EMTP's non-linear inductance instead ({@link
+ *     ideal unit to earth, where ATP hangs them - a saturable core there, as across a connected winding 1, EMTP's non-linear inductance instead ({@link
  *     EmtpTransformerSaturations}). No {@code 16L/Dt} across a leakage, which ATP keeps inside its component. With
  *     winding connections ({@code TwoWindingsTransformerFortescue} and its clock number), each unit's windings across the terminals
  *     {@link TransformerWindings} gives - a star winding from its phase to the star point, a delta one across two phases -, each its
@@ -617,7 +617,7 @@ public final class EmtpNetlistWriter {
             if (transformer.getExtension(TransformerSaturation.class) != null) {
                 // Its saturable core in place of the linear inductance, its earth pin left blank (EmtpTransformerSaturations).
                 lines.add("_Lnonl", id(transformer) + "_LM" + phase, List.of(winding1, ""),
-                        EmtpTransformerSaturations.data(transformer, b1, omega(settings)).toArray(String[]::new));
+                        EmtpTransformerSaturations.data(transformer, b1, ratedU1 / Math.sqrt(3.0), omega(settings)).toArray(String[]::new));
             } else if (b1 != 0.0) {
                 lines.add("_RLC", id(transformer) + "_LM" + phase, List.of(winding1), rl(0.0, 1.0 / (omega(settings) * b1)));
             }
@@ -676,7 +676,12 @@ public final class EmtpNetlistWriter {
             if (g1 != 0.0) {
                 lines.add("_RLC", id + "_RM" + phase, across1, rl(1.0 / g1, 0.0));
             }
-            if (b1 != 0.0) {
+            if (transformer.getExtension(TransformerSaturation.class) != null) {
+                // Its saturable core across winding 1 in place of the linear inductance (EmtpTransformerSaturations), a star winding's
+                // earth pin left blank.
+                lines.add("_Lnonl", id + "_LM" + phase, List.of(winding1, end1),
+                        EmtpTransformerSaturations.data(transformer, b1, winding1Kv, omega(settings)).toArray(String[]::new));
+            } else if (b1 != 0.0) {
                 lines.add("_RLC", id + "_LM" + phase, across1, rl(0.0, 1.0 / (omega(settings) * b1)));
             }
         }
