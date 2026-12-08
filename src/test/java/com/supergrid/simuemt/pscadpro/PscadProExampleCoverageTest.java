@@ -16,6 +16,7 @@ import com.powsybl.simuemt.extensions.hvdc.control.GridFormingControl;
 import com.powsybl.simuemt.extensions.hvdc.control.PowerFrequencyDroop;
 import com.powsybl.simuemt.extensions.hvdc.control.VirtualSynchronousMachine;
 import com.powsybl.simuemt.extensions.hvdc.control.VscControlModel;
+import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
 import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.pscad.PscadCircuit;
@@ -78,6 +79,13 @@ import static org.assertj.core.api.Assertions.within;
  * <p>Run 2026-12-06: the described-transformer bench, buses within 4.2e-5 pu, converters' powers within 2e-6 pu, DC voltages within
  * 6.7e-6 pu; {@code vsc-monopole-3}, nothing to complete, as before.
  *
+ * <p>A network with a saturable transformer core ({@code TransformerSaturation}) runs from its load flow ({@link
+ * PscadProSimulation#runFromSteadyState}) rather than from rest: started from rest, the inrush leaves DC flux in the core that hardly
+ * decays, its resistance tiny - {@code vsc-monopole-infinite-buses-2-saturable-described-transformers}' converter buses 0.7% and 1.0%
+ * off at 3 s (2026-12-08). Its template lets the core settle for 10 s before its snapshot (upstream's {@code
+ * PscadCircuitBuilder#SATURABLE_CORE_SNAPSHOT_SECONDS}). Run 2026-12-08: buses within 5.5e-4 pu, converters' powers within 1.9e-6 pu, DC
+ * voltages within 6.8e-6 pu.
+ *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
@@ -117,12 +125,15 @@ class PscadProExampleCoverageTest {
         });
     }
 
-    /** {@code network}, {@code example}'s or its intermediate network, run from rest in {@code directory} and held to its load flow. */
+    /** {@code network}, {@code example}'s or its intermediate network, run from rest in {@code directory} - from its load flow with a
+     * saturable core - and held to its load flow. */
     private static void runsOnItsLoadFlow(ExampleCatalogue.Example example, Network network, Path tempDir) {
         boolean gridForming = network.getVoltageSourceConverterStream().anyMatch(c -> c.getExtension(VscControlModel.class) instanceof GridFormingControl);
         double runEnd = gridForming ? GRID_FORMING_RUN_END : RUN_END;
         PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, runEnd, 50.0, PscadEdition.PROFESSIONAL);
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir, settings, List.of(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = hasSaturableCore(network)
+                ? PscadProSimulation.runFromSteadyState(network, tempDir, settings, List.of(), PscadProSettings.defaults())
+                : PscadProSimulation.run(network, tempDir, settings, List.of(), PscadProSettings.defaults());
         PscadCircuit circuit = run.project().circuit();
         PscadOutput out = run.output();
         double from = runEnd - 0.04;
@@ -192,6 +203,12 @@ class PscadProExampleCoverageTest {
         System.out.printf(Locale.ROOT, "%s: %d electrical nodes (%d three-phase); buses within %.1e pu, converters' powers within %.1e pu, DC voltages"
                 + " within %.1e pu%n", example, circuit.electricalNodeCount(), circuit.nodes().size(), worstBus, worstPower, worstDc);
         softly.assertAll();
+    }
+
+    /** Whether a transformer of {@code network} has a saturable core. */
+    private static boolean hasSaturableCore(Network network) {
+        return network.getTwoWindingsTransformerStream().anyMatch(t -> t.getExtension(TransformerSaturation.class) != null)
+                || network.getThreeWindingsTransformerStream().anyMatch(t -> t.getExtension(TransformerSaturation.class) != null);
     }
 
     /** {@code converter}'s power off the load flow's along its swing law, MW: its synchronization's damping on its speed's deviation, twice its
