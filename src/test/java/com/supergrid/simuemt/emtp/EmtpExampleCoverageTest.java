@@ -59,7 +59,7 @@ import static org.assertj.core.api.Assertions.within;
  * Run 2026-12-07: that bench's buses within 4.2e-5 pu and 8.2e-3 degree of its load flow, PSCAD Professional's 4.2e-5; the 150
  * others as before. 153 of 184 with upstream's saturable transformer ({@code 9c80dbe9}), its core EMTP's non-linear inductance; 154
  * of 185 with its saturable three-winding transformer ({@code 35b7a1a9}), on each unit's star point; 155 of 186 with its saturable
- * described transformers ({@code 37014e49}).
+ * described transformers ({@code 37014e49}), given a converter transformer's 15% leakage since upstream's {@code 6394fb99}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -288,7 +288,7 @@ class EmtpExampleCoverageTest {
      * ATP's deck does and the load flow does not - 1.0e-2 pu and 0.087 degree off it (2026-11-14), where upstream holds ATP to running
      * cleanly alone; {@link EmtpTransformerTest}'s magnetized transformer, its current a real one's, within 1e-4. */
     private static final String MAGNETIZED_AND_TAPPED = "createThreeBusNetworkWithTransformerMagnetizingBranchAndTap";
-    /** Upstream's described transformers given a saturable core ({@code 37014e49}). */
+    /** Upstream's described transformers given a saturable core ({@code 37014e49}) and a 15% leakage ({@code 6394fb99}). */
     private static final String SATURABLE_DESCRIBED = "vsc-monopole-infinite-buses-2-saturable-described-transformers";
 
     /** The one example off its load flow by construction: its {@code Ground} earths B2 solidly, phase by phase, as ATP's deck does, where
@@ -340,8 +340,9 @@ class EmtpExampleCoverageTest {
                 .noneMatch(c -> c.getControlMode() == com.powsybl.iidm.network.AcDcConverter.ControlMode.V_DC);
         // The described transformers' saturable cores on EMTDC's curve, which load flow 2 takes as their linear magnetizing branch: under
         // a flux of 1 pu crest the curve's fundamental is 0.68 of the linear current, each core drawing some 0.3% of its rating less -
-        // the buses 3.5e-4 pu and 0.013 degree off (run 2026-12-08), as upstream's PSCAD restart of a saturable core settles 2.1e-4 off
-        // its phasor steady state ("the curve's lesser current", its e198de6c).
+        // the buses 3.9e-4 pu off and within 0.041 degree, the last period's included, behind their 15% leakage (run 2026-12-08; 3.5e-4
+        // pu at the 2.1% leakage before upstream's 6394fb99), as upstream's PSCAD restart of a saturable core settles 2.1e-4 off its
+        // phasor steady state ("the curve's lesser current", its e198de6c).
         boolean saturableDescribed = SATURABLE_DESCRIBED.equals(name);
         double pu = MAGNETIZED_AND_TAPPED.equals(name) ? 1.5e-2 : name.startsWith("createTwoBusNetworkWithOel1B") ? 3.0e-4
                 : "createTwoBusNetworkWithSaturatedMachine".equals(name) ? 2.0e-4 : droopShared ? 1.5e-3 : study || saturableDescribed ? 5.0e-4
