@@ -10,6 +10,7 @@ import com.powsybl.iidm.network.TwoWindingsTransformer;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerFortescueAdder;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerPhaseAngleClockAdder;
 import com.powsybl.iidm.network.extensions.WindingConnectionType;
+import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.LegOperation;
 import com.powsybl.simuemt.extensions.event.SwitchOperation;
@@ -195,6 +196,90 @@ class EmtpTransformerSaturationTest {
         PscadOutput pscad = PscadProSimulation.run(network, Path.of("target", "pscad", "saturation-energization-3w"), new PscadSimulationSettings(TIME_STEP,
                 RUN_END, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), LEG_ENERGIZING, PscadProSettings.defaults()).output();
         againstPscad(emtp, pscad, "PSCAD Professional", List.of("B3", "B4"), "B3", 2.0e-4, 3.0e-2, 2.0e-4);
+    }
+
+    /**
+     * The saturable core under the load flow's voltage, upstream's bench its switch closed: EMTP from its own steady state, PSCAD
+     * Professional restarted from the load flow ({@code PscadProSimulation#runFromSteadyState}, its {@code TSAT2} storage patched since
+     * upstream's {@code e198de6c}). Then phase A of B2 faulted from 0.1 to 0.15 s: cleared, the flux left off centre drives the cores
+     * past the knee. B2's - B2B's, the switch closed - and B3's phase voltages sample by sample, from the first millisecond to the last before
+     * the fault and from the first after its current's zero, at 0.1598 s, to the end, and each core's current crest through the recovery, EMTP's against PSCAD's. Kept in {@code
+     * target/emtp/saturation-steady-state} and {@code target/pscad/saturation-steady-state}.
+     *
+     * <p>Run 2026-12-08: the voltages within 3.9e-5 of their crest in the steady state, 1.0e-4 after the fault (B3's phase A); the core
+     * currents' crests 2.03 A, within 0.35% of PSCAD's in the steady state, A's 3.72 A after the fault against PSCAD's 3.62 - 2.7%, the
+     * core just past its knee. PSCAD's restart needed upstream's snapshot to give the fault's breakers to the fault, not to the core
+     * (its {@code pscad-restart-saturable-core-beside-switches}).
+     */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void aSaturableCoreUnderTheLoadFlowsVoltageRunsInEmtpAsInPscadProfessional() {
+        Network network = ExampleNetworks.createSaturableTransformerBehindOpenSwitch();
+        network.getSwitch("SW").setOpen(false);
+        ExampleNetworks.withLoadFlow(network);
+        double runEnd = STEADY_FAULT_CLEARED + 0.1;
+        List<EmtEvent> fault = List.of(new BusFault("F", "B2", 'A', STEADY_FAULT, STEADY_FAULT_CLEARED));
+        String name = "saturation-steady-state";
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
+                runEnd, FREQUENCY), fault), EmtpSettings.defaults()).output();
+        PscadOutput pscad = PscadProSimulation.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+                runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), fault, PscadProSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        for (String bus : List.of("B2", "B3")) {
+            for (char phase : new char[] {'A', 'B', 'C'}) {
+                String pscadColumn = "V_" + bus + "_" + phase;
+                double crest = pscad.peakAbsolute(pscadColumn, 0.0, STEADY_FAULT);
+                double steady = gap(emtp, pscad, EmtpNetlistWriter.voltageScope(bus, phase), pscadColumn, 1.0e-3, STEADY_FAULT - 1.0e-3) / crest;
+                double recovery = gap(emtp, pscad, EmtpNetlistWriter.voltageScope(bus, phase), pscadColumn, STEADY_FAULT_LET_GO + 1.0e-3, runEnd) / crest;
+                System.out.printf(Locale.ROOT, "%s%c: EMTP within %.2e of PSCAD Professional's crest in the steady state, %.2e after the fault%n",
+                        bus, phase, steady, recovery);
+                softly.assertThat(steady).as("%s%s in the steady state, per unit of its crest", bus, phase).isLessThan(STEADY_GAP);
+                softly.assertThat(recovery).as("%s%s after the fault, per unit of its crest", bus, phase).isLessThan(RECOVERY_GAP);
+            }
+        }
+        double largest = 0.0;
+        for (char phase : new char[] {'A', 'B', 'C'}) {
+            largest = Math.max(largest, pscad.peakAbsolute("T2B_3_IM" + phase, STEADY_FAULT_CLEARED, runEnd));
+        }
+        for (char phase : new char[] {'a', 'b', 'c'}) {
+            String upper = String.valueOf(Character.toUpperCase(phase));
+            double emtpSteady = emtp.peakAbsolute("ib:T2B_3_LM" + phase, 0.05, STEADY_FAULT);
+            double pscadSteady = pscad.peakAbsolute("T2B_3_IM" + upper, 0.05, STEADY_FAULT);
+            double emtpCurrent = emtp.peakAbsolute("ib:T2B_3_LM" + phase, STEADY_FAULT_CLEARED, runEnd);
+            double pscadCurrent = pscad.peakAbsolute("T2B_3_IM" + upper, STEADY_FAULT_CLEARED, runEnd);
+            System.out.printf(Locale.ROOT, "%s: core current crest %.3f A in the steady state (PSCAD %.3f), %.3f A after the fault (PSCAD %.3f)%n",
+                    upper, emtpSteady, pscadSteady, emtpCurrent, pscadCurrent);
+            softly.assertThat(emtpSteady).as("%s's core current crest in the steady state, A: PSCAD's", upper)
+                    .isCloseTo(pscadSteady, within(STEADY_CURRENT_GAP * pscadSteady));
+            softly.assertThat(emtpCurrent).as("%s's core current crest after the fault, A: PSCAD's", upper)
+                    .isCloseTo(pscadCurrent, within(RECOVERY_CURRENT_GAP * largest));
+        }
+        softly.assertAll();
+    }
+
+    private static final double STEADY_FAULT = 0.1;
+    private static final double STEADY_FAULT_CLEARED = 0.15;
+    /** When both let the fault go, at its current's first zero after the order - EMTP a step after PSCAD's interpolated one. */
+    private static final double STEADY_FAULT_LET_GO = 0.1598;
+    private static final double STEADY_GAP = 1.0e-4;
+    private static final double RECOVERY_GAP = 3.0e-4;
+    private static final double STEADY_CURRENT_GAP = 1.0e-2;
+    private static final double RECOVERY_CURRENT_GAP = 4.0e-2;
+
+    /** The largest gap between {@code emtp}'s {@code emtpColumn} and {@code pscad}'s {@code pscadColumn} at PSCAD's samples from {@code
+     * from} to {@code to} s. */
+    private static double gap(EmtpOutput emtp, PscadOutput pscad, String emtpColumn, String pscadColumn, double from, double to) {
+        Map<Long, Double> emtpSamples = samples(emtp, emtpColumn);
+        double gap = 0.0;
+        for (Map.Entry<Long, Double> sample : samples(pscad, pscadColumn).entrySet()) {
+            Double emtpValue = emtpSamples.get(sample.getKey());
+            double t = sample.getKey() * 1.0e-6;
+            if (emtpValue != null && t >= from && t <= to) {
+                gap = Math.max(gap, Math.abs(emtpValue - sample.getValue()));
+            }
+        }
+        return gap;
     }
 
     /** {@code emtp}'s phase voltages at {@code buses} against {@code pscad}'s ({@code edition}), sample by sample through the 0.1 s after
