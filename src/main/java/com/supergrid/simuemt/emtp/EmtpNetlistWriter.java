@@ -58,6 +58,7 @@ import com.powsybl.simuemt.extensions.event.EmtEvent;
 import com.powsybl.simuemt.extensions.event.ExcitationBoost;
 import com.powsybl.simuemt.extensions.event.FastValving;
 import com.powsybl.simuemt.extensions.event.FaultClearing;
+import com.powsybl.simuemt.extensions.event.LegOperation;
 import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.extensions.event.VoltageReferenceStep;
@@ -128,6 +129,8 @@ import java.util.stream.Stream;
  * end disconnected in the network is a node of its own, earthed through 1 Gohm as a bus is, as upstream's backends give an open end.
  * A switch closed in the load flow joins its buses into one node, an open one nothing ({@link ElectricalNodes}); one the run operates
  * ({@link SwitchOperation}) is a breaker between its buses' nodes, its closed resistance in series, as upstream's backends write it.
+ * A three-winding transformer's leg the load flow left open and the run closes ({@link LegOperation}) is three switches from the bus it
+ * would be on to its open end.
  *
  * <p>EMTP starts the run from its own steady-state solution, every source active from {@code -1} s. An element disconnected at every end
  * is out of service and not written. Anything else the network holds - another kind of generator or load, a line's shunt conductance,
@@ -178,6 +181,10 @@ public final class EmtpNetlistWriter {
             }
             if (event instanceof BranchOperation operation) {
                 refused.addAll(unsupportedBranchOperationReasons(network, operation, events));
+                continue;
+            }
+            if (event instanceof LegOperation operation) {
+                refused.addAll(unsupportedLegOperationReasons(network, operation, events));
                 continue;
             }
             if (event instanceof SwitchOperation operation) {
@@ -405,6 +412,7 @@ public final class EmtpNetlistWriter {
         List<String> referenced = new ArrayList<>(NODES.get().representatives().stream().map(Identifiable::getId).toList());
         referenced.addAll(openEnds(network));
         branchBreakers(devices, network, events, settings, referenced);
+        legBreakers(devices, network, events, settings);
         switchBreakers(devices, settings);
         for (String busId : referenced) {
             for (String phase : PHASES) {
@@ -789,7 +797,14 @@ public final class EmtpNetlistWriter {
             if (g1 != 0.0) {
                 lines.add("_RLC", id + "_RM" + phase, across1, rl(1.0 / g1, 0.0));
             }
-            if (b1 != 0.0) {
+            if (transformer.getExtension(TransformerSaturation.class) != null) {
+                // Its saturable core across winding 1 behind its leakage, the star point referred to winding 1, in place of the linear
+                // inductance (EmtpTransformerSaturations), a star winding's earth pin left blank; on the voltage winding 1 sees - without
+                // connections its leg's star voltage, the unit written at line voltages since only their ratios count.
+                double coreKv = windings == null ? values[0].ratedU() / Math.sqrt(3.0) : windingKv[0];
+                lines.add("_Lnonl", id + "_LM" + phase, List.of(primary, to[0]),
+                        EmtpTransformerSaturations.data(transformer, coreKv, omega(settings)).toArray(String[]::new));
+            } else if (b1 != 0.0) {
                 lines.add("_RLC", id + "_LM" + phase, across1, rl(0.0, 1.0 / (omega(settings) * b1)));
             }
         }
@@ -1102,12 +1117,14 @@ public final class EmtpNetlistWriter {
                                 || e instanceof TwoWindingsTransformerPhaseAngleClock || e instanceof ThreeWindingsTransformerPhaseAngleClock))
                         .forEach(e -> reasons.add("'" + c.getId() + "' has a " + e.getClass().getSimpleName().replace("Impl", "")
                                 + ", which is not written yet")));
-        // A transformer's saturable core, upstream's since its 3f8bfe36: written on a two-winding transformer with neither winding
-        // connections nor a phase tap changer (EmtpTransformerSaturations), refused by name elsewhere - and on anything but a transformer,
-        // which has no core.
+        // A transformer's saturable core, upstream's since its 3f8bfe36: written on a bank of single-phase units, two- or three-winding,
+        // without a three-limb core or a phase tap changer (EmtpTransformerSaturations), refused by name elsewhere - and on anything but
+        // a transformer, which has no core.
         EmtSupportedModels.saturationReasons(network, "EMTP", EmtpTransformerSaturations::written)
                 .forEach(reason -> reasons.add(reason.strip().substring(2)));
         network.getTwoWindingsTransformerStream().filter(t -> t.getExtension(TransformerSaturation.class) != null && EmtpTransformerSaturations.written(t))
+                .forEach(t -> TransformerSaturation.unsupportedReasons(t).forEach(reason -> reasons.add("transformer '" + t.getId() + "': " + reason)));
+        network.getThreeWindingsTransformerStream().filter(t -> t.getExtension(TransformerSaturation.class) != null && EmtpTransformerSaturations.written(t))
                 .forEach(t -> TransformerSaturation.unsupportedReasons(t).forEach(reason -> reasons.add("transformer '" + t.getId() + "': " + reason)));
         for (Line line : network.getLines()) {
             if (line.getExtension(LineFortescue.class) != null && line.getExtension(BergeronLineModel.class) == null) {
@@ -1285,6 +1302,41 @@ public final class EmtpNetlistWriter {
                 }
             }
         }
+    }
+
+    /** Why {@code operation} cannot be written yet - empty if it can: a three-winding transformer's leg the load flow left open, closed
+     * once. */
+    private static List<String> unsupportedLegOperationReasons(Network network, LegOperation operation, List<? extends EmtEvent> events) {
+        ThreeWindingsTransformer transformer = network.getThreeWindingsTransformer(operation.transformerId());
+        if (transformer == null) {
+            return List.of("three-winding transformer '" + operation.transformerId() + "' is operated, which the network has not");
+        }
+        com.powsybl.iidm.network.Terminal terminal = transformer.getLeg(operation.side()).getTerminal();
+        long operations = events.stream().filter(e -> e instanceof LegOperation o && o.transformerId().equals(operation.transformerId())
+                && o.side() == operation.side()).count();
+        if (operation.action() != BreakerAction.CLOSE || operations > 1 || terminal.getBusBreakerView().getBus() != null
+                || terminal.getBusBreakerView().getConnectableBus() == null) {
+            return List.of("three-winding transformer '" + operation.transformerId() + "' leg " + operation.side().getNum() + " is operated but as a"
+                    + " leg the load flow left open closed once, which is not written yet");
+        }
+        return List.of();
+    }
+
+    /**
+     * Each three-winding transformer's leg the run closes ({@link LegOperation}), open in the load flow: its three poles from the bus it
+     * would be on to its open end's node ({@link #openEnd}, earthed through 1 Gohm as an open end is), open in the steady state and
+     * closing at the order, never opening again - the closed resistance a switch has, as {@link #branchBreakers}' reclosing ones.
+     */
+    private static void legBreakers(Devices devices, Network network, List<? extends EmtEvent> events, EmtpSimulationSettings settings) {
+        events.stream().filter(LegOperation.class::isInstance).map(LegOperation.class::cast).forEach(operation -> {
+            ThreeWindingsTransformer transformer = network.getThreeWindingsTransformer(operation.transformerId());
+            String busId = transformer.getLeg(operation.side()).getTerminal().getBusBreakerView().getConnectableBus().getId();
+            String end = openEnd(transformer, operation.side().getNum());
+            for (String phase : PHASES) {
+                devices.add("_Sw0", end + "_BRK" + phase, List.of(node(busId, phase.charAt(0)), node(end, phase.charAt(0))),
+                        number(NumericalAids.switchingInstant(operation.timeSeconds(), settings.timeStepSeconds())) + "," + NEVER + ",0,0,0,,1,.1,.001,5,");
+            }
+        });
     }
 
     /** The electrical nodes of the network being written and its run ({@link ElectricalNodes}): which buses closed switches join. */

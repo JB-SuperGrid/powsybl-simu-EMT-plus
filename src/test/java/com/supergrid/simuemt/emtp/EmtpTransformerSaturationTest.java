@@ -5,11 +5,13 @@
 package com.supergrid.simuemt.emtp;
 
 import com.powsybl.iidm.network.Network;
+import com.powsybl.iidm.network.ThreeSides;
 import com.powsybl.iidm.network.TwoWindingsTransformer;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerFortescueAdder;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerPhaseAngleClockAdder;
 import com.powsybl.iidm.network.extensions.WindingConnectionType;
 import com.powsybl.simuemt.extensions.event.EmtEvent;
+import com.powsybl.simuemt.extensions.event.LegOperation;
 import com.powsybl.simuemt.extensions.event.SwitchOperation;
 import com.powsybl.simuemt.extensions.output.AbstractTimeStepTable;
 import com.powsybl.simuemt.extensions.output.Crest;
@@ -54,6 +56,8 @@ class EmtpTransformerSaturationTest {
     private static final double CLOSING = 0.2;
     private static final double RUN_END = 0.3;
     private static final List<EmtEvent> ENERGIZING = List.of(SwitchOperation.closing("SW", CLOSING));
+    /** The three-winding bench's energizing: leg 1 of T2B_3_4, open in the load flow, closed at 0.2 s. */
+    private static final List<EmtEvent> LEG_ENERGIZING = List.of(LegOperation.closing("T2B_3_4", ThreeSides.ONE, CLOSING));
     /** Winding 1's flux and current bases, Wb and A. */
     private static final double FLUX_BASE = Math.sqrt(2.0) * 400.0e3 / (Math.sqrt(3.0) * OMEGA);
     private static final double CURRENT_BASE = Math.sqrt(2.0) * 100.0e6 / (Math.sqrt(3.0) * 400.0e3);
@@ -153,8 +157,54 @@ class EmtpTransformerSaturationTest {
     void aSaturableCoreEnergizedRunsInEmtpAsInUpstreamsPscadFreeRun(@TempDir Path tempDir) throws IOException {
         EmtpOutput emtp = emtp("saturation-energization-free", bench());
         PscadOutput pscad = PscadOutput.read(ExampleNetworks.extractPscadRun("/saturation-energization", "two_bus", tempDir.resolve("pscad")), "two_bus");
+        againstPscad(emtp, pscad, "PSCAD Free", List.of("B2B", "B3"), "B3", 2.0e-4, 3.0e-2, 2.0e-4);
+    }
+
+    /**
+     * A three-winding transformer's saturable core ({@link EmtpTransformerSaturations}, on each unit's star point), on upstream's bench
+     * {@code createSaturableThreeWindingTransformerBehindOpenLeg} ({@code 35b7a1a9}): T2B_3_4, 400/200/20 kV, 100 MVA, its core on
+     * EMTDC's curve at the star bus, energized at no flux by its leg 1 closing at 0.2 s. EMTP against upstream's PSCAD Free run of it
+     * ({@code saturation-energization-3w/}) as {@link #aSaturableCoreEnergizedRunsInEmtpAsInUpstreamsPscadFreeRun}: B3, and B4, the
+     * unloaded tertiary - upstream holds Xyce within 1.8e-2 there, ATP 7.9e-2. Kept in {@code target/emtp/saturation-energization-3w-free}.
+     *
+     * <p>Run 2026-12-08: phase A within 4.3e-5 of its crest at B3, 5.8e-5 at B4; B and C within 1.9e-2 at B3 (3.1 kV) and 2.5e-2 at B4
+     * (0.4 kV), at their knee crossings; B3's crests within 4.4e-5.
+     */
+    @Test
+    @Tag("emtp")
+    void aThreeWindingSaturableCoreEnergizedRunsInEmtpAsInUpstreamsPscadFreeRun(@TempDir Path tempDir) throws IOException {
+        EmtpOutput emtp = emtp("saturation-energization-3w-free", threeWindingBench(), LEG_ENERGIZING);
+        PscadOutput pscad = PscadOutput.read(ExampleNetworks.extractPscadRun("/saturation-energization-3w", "two_bus", tempDir.resolve("pscad")),
+                "two_bus");
+        againstPscad(emtp, pscad, "PSCAD Free", List.of("B3", "B4"), "B3", 2.0e-4, 3.0e-2, 2.0e-4);
+    }
+
+    /**
+     * {@link #aThreeWindingSaturableCoreEnergizedRunsInEmtpAsInUpstreamsPscadFreeRun}'s bench in PSCAD Professional, EMTDC's non-linear
+     * three-winding unit, against EMTP likewise. Kept in {@code target/emtp/saturation-energization-3w-pro} and {@code
+     * target/pscad/saturation-energization-3w}.
+     *
+     * <p>Run 2026-12-08: PSCAD Free's figures to the digit - EMTDC's same unit and curve.
+     */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void aThreeWindingSaturableCoreEnergizedRunsInEmtpAsInPscadProfessional() {
+        Network network = threeWindingBench();
+        EmtpOutput emtp = emtp("saturation-energization-3w-pro", network, LEG_ENERGIZING);
+        PscadOutput pscad = PscadProSimulation.run(network, Path.of("target", "pscad", "saturation-energization-3w"), new PscadSimulationSettings(TIME_STEP,
+                RUN_END, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), LEG_ENERGIZING, PscadProSettings.defaults()).output();
+        againstPscad(emtp, pscad, "PSCAD Professional", List.of("B3", "B4"), "B3", 2.0e-4, 3.0e-2, 2.0e-4);
+    }
+
+    /** {@code emtp}'s phase voltages at {@code buses} against {@code pscad}'s ({@code edition}), sample by sample through the 0.1 s after
+     * the closing but its first millisecond: phase A within {@code unsaturatedGap} of its crest, B and C within {@code saturatedGap};
+     * {@code crestBus}'s crests one by one within {@code crestGap} - a loaded bus's, an unloaded winding's ringing at the knee making
+     * local tops of its own. */
+    private static void againstPscad(EmtpOutput emtp, PscadOutput pscad, String edition, List<String> buses, String crestBus,
+                                     double unsaturatedGap, double saturatedGap, double crestGap) {
         SoftAssertions softly = new SoftAssertions();
-        for (String bus : List.of("B2B", "B3")) {
+        for (String bus : buses) {
             for (char phase : new char[] {'A', 'B', 'C'}) {
                 String pscadColumn = "V_" + bus + "_" + phase;
                 Map<Long, Double> emtpSamples = samples(emtp, EmtpNetlistWriter.voltageScope(bus, phase));
@@ -166,21 +216,23 @@ class EmtpTransformerSaturationTest {
                     }
                 }
                 double crest = pscad.peakAbsolute(pscadColumn, CLOSING, RUN_END);
-                System.out.printf(Locale.ROOT, "%s%c: EMTP within %.3f kV of PSCAD Free, %.2e of its crest%n", bus, phase, gap * 1.0e-3, gap / crest);
-                softly.assertThat(gap / crest).as("%s%s against PSCAD Free, per unit of its crest", bus, phase).isLessThan(phase == 'A' ? 2.0e-4 : 3.0e-2);
+                System.out.printf(Locale.ROOT, "%s%c: EMTP within %.3f kV of %s, %.2e of its crest%n", bus, phase, gap * 1.0e-3, edition, gap / crest);
+                softly.assertThat(gap / crest).as("%s%s against %s, per unit of its crest", bus, phase, edition)
+                        .isLessThan(phase == 'A' ? unsaturatedGap : saturatedGap);
             }
         }
+        String last = crestBus;
         for (char phase : new char[] {'A', 'B', 'C'}) {
-            List<Crest> emtpCrests = emtp.crests(EmtpNetlistWriter.voltageScope("B3", phase), CLOSING + 0.002, RUN_END - 0.002);
-            List<Crest> pscadCrests = pscad.crests("V_B3_" + phase, CLOSING + 0.002, RUN_END - 0.002);
-            softly.assertThat(emtpCrests).as("B3%s's crests", phase).hasSameSizeAs(pscadCrests);
+            List<Crest> emtpCrests = emtp.crests(EmtpNetlistWriter.voltageScope(last, phase), CLOSING + 0.002, RUN_END - 0.002);
+            List<Crest> pscadCrests = pscad.crests("V_" + last + "_" + phase, CLOSING + 0.002, RUN_END - 0.002);
+            softly.assertThat(emtpCrests).as("%s%s's crests", last, phase).hasSameSizeAs(pscadCrests);
             double worst = 0.0;
             for (int k = 0; k < Math.min(emtpCrests.size(), pscadCrests.size()); k++) {
                 double pscadCrest = pscadCrests.get(k).magnitude();
                 worst = Math.max(worst, Math.abs(emtpCrests.get(k).magnitude() - pscadCrest) / Math.abs(pscadCrest));
             }
-            System.out.printf(Locale.ROOT, "B3%c's crests: EMTP within %.2e of PSCAD Free's%n", phase, worst);
-            softly.assertThat(worst).as("B3%s's crests against PSCAD Free's", phase).isLessThan(2.0e-4);
+            System.out.printf(Locale.ROOT, "%s%c's crests: EMTP within %.2e of %s's%n", last, phase, worst, edition);
+            softly.assertThat(worst).as("%s%s's crests against %s's", last, phase, edition).isLessThan(crestGap);
         }
         softly.assertAll();
     }
@@ -216,8 +268,16 @@ class EmtpTransformerSaturationTest {
     }
 
     private static EmtpOutput emtp(String name, Network network) {
+        return emtp(name, network, ENERGIZING);
+    }
+
+    private static EmtpOutput emtp(String name, Network network, List<EmtEvent> events) {
         return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY),
-                ENERGIZING), EmtpSettings.defaults()).output();
+                events), EmtpSettings.defaults()).output();
+    }
+
+    private static Network threeWindingBench() {
+        return ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableThreeWindingTransformerBehindOpenLeg());
     }
 
     private static Network bench() {

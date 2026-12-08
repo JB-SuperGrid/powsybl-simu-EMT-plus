@@ -107,9 +107,9 @@ class EmtpNetlistWriterTest {
     }
 
     /** A transformer's saturable core (upstream's {@code transformerSaturation}, {@code 3f8bfe36}) as EMTP's non-linear inductance in
-     * place of the linear one, on EMTDC's {@code TSAT21} curve, A and Wb on winding 1's base; one it does not write yet - a three-winding
-     * transformer's - refused by name as upstream's backends refuse theirs, never written linear, and the extension on a line, which has
-     * no core. */
+     * place of the linear one, on EMTDC's {@code TSAT21} curve, A and Wb on winding 1's base - a three-winding transformer's on each
+     * unit's star point, its leg closed by three switches; one it does not write yet - on a three-limb core - refused by name as
+     * upstream's backends refuse theirs, never written linear, and the extension on a line, which has no core. */
     @Test
     void writesASaturableCoreOnEmtdcsCurveAndRefusesOneItDoesNotWriteYet(@TempDir Path tempDir) throws IOException {
         Network bench = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableTransformerBehindOpenSwitch());
@@ -150,13 +150,28 @@ class EmtpNetlistWriterTest {
         assertThatThrownBy(() -> EmtpNetlistWriter.write(threeLimbReady, tempDir.resolve("three-limb"), SETTINGS)).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("transformer 'T2B_3': its core saturation (transformerSaturation) is not supported by the EMTP backend yet");
 
-        Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createFourBusNetworkWithThreeWindingsTransformer());
-        var transformer = threeWindings.getThreeWindingsTransformers().iterator().next();
-        transformer.addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.1));
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS)).isInstanceOf(PowsyblException.class)
-                .hasMessageContaining("transformer '" + transformer.getId() + "': its core saturation (transformerSaturation) is not supported by the"
-                        + " EMTP backend yet")
-                .hasMessageNotContaining("which is not written yet");
+        // Three windings: across winding 1 behind its leakage, the star point referred to it, on upstream's curve at the star bus, rated
+        // by leg 1 - 400 kV star, 100 MVA -; leg 1, open in the load flow, closed by three switches from B2 to its open end.
+        Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableThreeWindingTransformerBehindOpenLeg());
+        String threeWindingNetlist = Files.readString(EmtpNetlistWriter.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS,
+                List.of(com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.ONE, 0.2))),
+                StandardCharsets.UTF_8);
+        assertThat(threeWindingNetlist).contains("_Lnonl;T2B_3_4_LMa;2;2;TT2B_3_4_1a,,", "_Lnonl;T2B_3_4_LMc;2;2;TT2B_3_4_1c,,",
+                "_Sw0;T2B_3_4_O1_BRKa;2;2;B2a,T2B_3_4_O1a,").doesNotContain("_RLC;T2B_3_4_LMa;");
+        List<String> threeWindingLines = threeWindingNetlist.lines().toList();
+        int star = threeWindingLines.indexOf("_Lnonl;T2B_3_4_LMa;2;2;TT2B_3_4_1a,,");
+        TransformerSaturationCurve threeWindingCurve = com.powsybl.simuemt.extensions.transformer.TransformerSaturation.curve(
+                threeWindings.getThreeWindingsTransformer("T2B_3_4"));
+        for (String pair : threeWindingLines.subList(star + 2, star + 2 + pairs)) {
+            String[] fields = pair.trim().split("\\s+");
+            double flux = Double.parseDouble(fields[1]) / fluxBase;
+            assertThat(Double.parseDouble(fields[0]) / currentBase).as("%s pu of flux, three windings", flux)
+                    .isCloseTo(threeWindingCurve.current(flux), within(1.0e-12));
+        }
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-opened"), SETTINGS,
+                List.of(com.powsybl.simuemt.extensions.event.LegOperation.opening("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.2))))
+                .isInstanceOf(PowsyblException.class).hasMessageContaining("three-winding transformer 'T2B_3_4' leg 2 is operated but as a leg the"
+                        + " load flow left open closed once, which is not written yet");
         Network line = twoBus();
         line.getLine("L1_2").addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
         assertThatThrownBy(() -> EmtpNetlistWriter.write(line, tempDir.resolve("line"), SETTINGS)).isInstanceOf(PowsyblException.class)

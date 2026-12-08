@@ -5,6 +5,7 @@
 package com.supergrid.simuemt.emtp;
 
 import com.powsybl.iidm.network.Connectable;
+import com.powsybl.iidm.network.ThreeWindingsTransformer;
 import com.powsybl.iidm.network.TwoWindingsTransformer;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturationCurve;
@@ -25,8 +26,13 @@ import java.util.List;
  *
  * <p>The samples: every 0.05 pu of flux up to 0.8, every 0.01 pu through the knee up to 2.5 - the curve's slope there up to ten
  * times the air core's -, every 0.1 pu up to 4, then 6 and 10 pu, EMTP extending the last segment, the air core's slope by then;
- * the same mirrored. Written on the cores upstream's backends write saturated, a bank of two-winding units ({@link
- * TransformerSaturation#onTwoWindingBank}, its {@code 13489c9b}); the others refused by name, as theirs.
+ * the same mirrored. Written on the cores upstream's backends write saturated, a bank of single-phase units ({@link
+ * TransformerSaturation#onBank}, its {@code 35b7a1a9}); the others refused by name, as theirs.
+ *
+ * <p>A three-winding transformer's core: one per unit, across winding 1 behind its leakage - the star point of the unit's star
+ * referred to winding 1, where upstream's backends hang theirs and EMTDC's three-winding unit its saturation ("Middle") -, on
+ * upstream's curve for it ({@link TransformerSaturation#curve(ThreeWindingsTransformer)}, its legs' susceptances summed at the star
+ * bus), rated by leg 1.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -39,9 +45,9 @@ final class EmtpTransformerSaturations {
     }
 
     /** Whether the writer writes {@code connectable}'s saturable core: upstream's backends' cores, {@link
-     * TransformerSaturation#onTwoWindingBank}. */
+     * TransformerSaturation#onBank}. */
     static boolean written(Connectable<?> connectable) {
-        return TransformerSaturation.onTwoWindingBank(connectable);
+        return TransformerSaturation.onBank(connectable);
     }
 
     /** {@code transformer}'s core curve, {@code magnetizingSusceptance} its unit's linear magnetizing branch's across winding 1, S, at
@@ -51,12 +57,23 @@ final class EmtpTransformerSaturations {
         return transformer.getExtension(TransformerSaturation.class).curve(magnetizingCurrent);
     }
 
-    /** The {@code _Lnonl} data lines of {@code transformer}'s core across its unit's winding 1 of {@code windingKv} kV, on {@code omega}:
-     * the initialisation line, scopes of its current and flux, then the current-flux pairs, A and Wb. */
+    /** The {@code _Lnonl} data lines of {@code transformer}'s core across its unit's winding 1 of {@code windingKv} kV, on {@code omega}. */
     static List<String> data(TwoWindingsTransformer transformer, double magnetizingSusceptance, double windingKv, double omega) {
-        TransformerSaturationCurve curve = curve(transformer, magnetizingSusceptance, windingKv);
+        return data(curve(transformer, magnetizingSusceptance, windingKv), transformer.getRatedS(), windingKv, omega);
+    }
+
+    /** The {@code _Lnonl} data lines of {@code transformer}'s core across its units' winding 1 of {@code windingKv} kV, on {@code omega}:
+     * upstream's curve for it, rated by leg 1. */
+    static List<String> data(ThreeWindingsTransformer transformer, double windingKv, double omega) {
+        return data(TransformerSaturation.curve(transformer), transformer.getLeg1().getRatedS(), windingKv, omega);
+    }
+
+    /** The {@code _Lnonl} data lines of a core on {@code curve}, pu of a unit of a third of {@code ratedS} MVA, across a winding of
+     * {@code windingKv} kV, on {@code omega}: the initialisation line, scopes of its current and flux, then the current-flux pairs, A and
+     * Wb. */
+    private static List<String> data(TransformerSaturationCurve curve, double ratedS, double windingKv, double omega) {
         double fluxBase = Math.sqrt(2.0) * windingKv * 1.0e3 / omega;
-        double currentBase = Math.sqrt(2.0) * transformer.getRatedS() * 1.0e6 / 3.0 / (windingKv * 1.0e3);
+        double currentBase = Math.sqrt(2.0) * ratedS * 1.0e6 / 3.0 / (windingKv * 1.0e3);
         List<String> lines = new ArrayList<>();
         lines.add("1,0,1e-08,,?i,,?f,");
         for (int k = FLUX_SAMPLES.length - 1; k >= 0; k--) {
