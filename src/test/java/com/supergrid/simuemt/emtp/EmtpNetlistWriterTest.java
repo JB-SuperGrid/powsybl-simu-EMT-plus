@@ -151,13 +151,15 @@ class EmtpNetlistWriterTest {
                 .hasMessageContaining("transformer 'T2B_3': its core saturation (transformerSaturation) is not supported by the EMTP backend yet");
 
         // Three windings: across winding 1 behind its leakage, the star point referred to it, on upstream's curve at the star bus, rated
-        // by leg 1 - 400 kV star, 100 MVA -; leg 1, open in the load flow, closed by three switches from B2 to its open end.
+        // by leg 1 - 400 kV star, 100 MVA -; leg 1, open in the load flow, closed by a breaker from B2 to its open end, its closed
+        // resistance then a switch per phase.
         Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableThreeWindingTransformerBehindOpenLeg());
         String threeWindingNetlist = Files.readString(EmtpNetlistWriter.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS,
                 List.of(com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.ONE, 0.2))),
                 StandardCharsets.UTF_8);
         assertThat(threeWindingNetlist).contains("_Lnonl;T2B_3_4_LMa;2;2;TT2B_3_4_1a,,", "_Lnonl;T2B_3_4_LMc;2;2;TT2B_3_4_1c,,",
-                "_Sw0;T2B_3_4_O1_BRKa;2;2;B2a,T2B_3_4_O1a,").doesNotContain("_RLC;T2B_3_4_LMa;");
+                "_RLC;T2B_3_4_O1_Ra;2;2;B2a,T2B_3_4_O1_Sa,", "_Sw0;T2B_3_4_O1_BRKa;2;2;T2B_3_4_O1_Sa,T2B_3_4_O1a,")
+                .doesNotContain("_RLC;T2B_3_4_LMa;");
         List<String> threeWindingLines = threeWindingNetlist.lines().toList();
         int star = threeWindingLines.indexOf("_Lnonl;T2B_3_4_LMa;2;2;TT2B_3_4_1a,,");
         TransformerSaturationCurve threeWindingCurve = com.powsybl.simuemt.extensions.transformer.TransformerSaturation.curve(
@@ -168,10 +170,18 @@ class EmtpNetlistWriterTest {
             assertThat(Double.parseDouble(fields[0]) / currentBase).as("%s pu of flux, three windings", flux)
                     .isCloseTo(threeWindingCurve.current(flux), within(1.0e-12));
         }
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-opened"), SETTINGS,
-                List.of(com.powsybl.simuemt.extensions.event.LegOperation.opening("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.2))))
-                .isInstanceOf(PowsyblException.class).hasMessageContaining("three-winding transformer 'T2B_3_4' leg 2 is operated but as a leg the"
-                        + " load flow left open closed once, which is not written yet");
+        // Leg 2, closed in the load flow, opened then reclosed: its own node, a switch from the steady state to the opening, another from
+        // the reclosing on; closed again while closed, refused.
+        String reclosed = Files.readString(EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-reclosed"), SETTINGS, List.of(
+                com.powsybl.simuemt.extensions.event.LegOperation.opening("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.25),
+                com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.3))),
+                StandardCharsets.UTF_8);
+        assertThat(reclosed).contains("_RLC;T2B_3_4_W2a;2;2;T2B_3_4_E2a,", "_RLC;T2B_3_4_E2_Ra;2;2;B3a,T2B_3_4_E2_Sa,",
+                "_Sw0;T2B_3_4_E2_BRKa;2;2;T2B_3_4_E2_Sa,T2B_3_4_E2a,", "_Sw0;T2B_3_4_E2_BRKa2;2;2;T2B_3_4_E2_Sa,T2B_3_4_E2a,",
+                "_RLC;REF_T2B_3_4_E2a;");
+        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-closed-twice"), SETTINGS,
+                List.of(com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.2))))
+                .isInstanceOf(PowsyblException.class).hasMessageContaining("three-winding transformer 'T2B_3_4' leg 2 is closed at 0.2 s, closed already");
         Network line = twoBus();
         line.getLine("L1_2").addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
         assertThatThrownBy(() -> EmtpNetlistWriter.write(line, tempDir.resolve("line"), SETTINGS)).isInstanceOf(PowsyblException.class)

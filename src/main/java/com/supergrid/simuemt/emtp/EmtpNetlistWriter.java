@@ -129,8 +129,8 @@ import java.util.stream.Stream;
  * end disconnected in the network is a node of its own, earthed through 1 Gohm as a bus is, as upstream's backends give an open end.
  * A switch closed in the load flow joins its buses into one node, an open one nothing ({@link ElectricalNodes}); one the run operates
  * ({@link SwitchOperation}) is a breaker between its buses' nodes, its closed resistance in series, as upstream's backends write it.
- * A three-winding transformer's leg the load flow left open and the run closes ({@link LegOperation}) is three switches from the bus it
- * would be on to its open end.
+ * A three-winding transformer's leg the run operates ({@link LegOperation}) is a breaker between its bus and a node of its own, as a
+ * switch's.
  *
  * <p>EMTP starts the run from its own steady-state solution, every source active from {@code -1} s. An element disconnected at every end
  * is out of service and not written. Anything else the network holds - another kind of generator or load, a line's shunt conductance,
@@ -257,8 +257,10 @@ public final class EmtpNetlistWriter {
         if (!refused.isEmpty()) {
             throw new PowsyblException("SimuEmt Plus: EMTP cannot write network '" + network.getId() + "' yet: " + String.join("; ", refused));
         }
-        OPERATED_ENDS.set(events.stream().filter(BranchOperation.class::isInstance).map(e -> operatedEndKey(((BranchOperation) e).branchId(),
-                ((BranchOperation) e).side().getNum())).collect(java.util.stream.Collectors.toSet()));
+        OPERATED_ENDS.set(Stream.concat(
+                events.stream().filter(BranchOperation.class::isInstance).map(e -> operatedEndKey(((BranchOperation) e).branchId(), ((BranchOperation) e).side().getNum())),
+                events.stream().filter(LegOperation.class::isInstance).map(e -> operatedEndKey(((LegOperation) e).transformerId(), ((LegOperation) e).side().getNum())))
+                .collect(java.util.stream.Collectors.toSet()));
         ElectricalNodes nodes = ElectricalNodes.of(network, events);
         // A blockable converter centred on its DC midpoint, its AC side earthed: refused, as upstream's backends do.
         VscCommonModePath.refuse(network, nodes);
@@ -412,7 +414,7 @@ public final class EmtpNetlistWriter {
         List<String> referenced = new ArrayList<>(NODES.get().representatives().stream().map(Identifiable::getId).toList());
         referenced.addAll(openEnds(network));
         branchBreakers(devices, network, events, settings, referenced);
-        legBreakers(devices, network, events, settings);
+        legBreakers(devices, network, events, settings, referenced);
         switchBreakers(devices, settings);
         for (String busId : referenced) {
             for (String phase : PHASES) {
@@ -1304,39 +1306,84 @@ public final class EmtpNetlistWriter {
         }
     }
 
-    /** Why {@code operation} cannot be written yet - empty if it can: a three-winding transformer's leg the load flow left open, closed
-     * once. */
+    /** Why {@code operation} cannot be written yet - empty if it can: a three-winding transformer's leg on a bus, opened only while
+     * closed and closed only while open, from what the load flow has it. */
     private static List<String> unsupportedLegOperationReasons(Network network, LegOperation operation, List<? extends EmtEvent> events) {
         ThreeWindingsTransformer transformer = network.getThreeWindingsTransformer(operation.transformerId());
         if (transformer == null) {
             return List.of("three-winding transformer '" + operation.transformerId() + "' is operated, which the network has not");
         }
         com.powsybl.iidm.network.Terminal terminal = transformer.getLeg(operation.side()).getTerminal();
-        long operations = events.stream().filter(e -> e instanceof LegOperation o && o.transformerId().equals(operation.transformerId())
-                && o.side() == operation.side()).count();
-        if (operation.action() != BreakerAction.CLOSE || operations > 1 || terminal.getBusBreakerView().getBus() != null
-                || terminal.getBusBreakerView().getConnectableBus() == null) {
-            return List.of("three-winding transformer '" + operation.transformerId() + "' leg " + operation.side().getNum() + " is operated but as a"
-                    + " leg the load flow left open closed once, which is not written yet");
+        if (terminal.getBusBreakerView().getConnectableBus() == null) {
+            return List.of("three-winding transformer '" + operation.transformerId() + "' leg " + operation.side().getNum() + " is operated but on no bus");
+        }
+        boolean closed = terminal.getBusBreakerView().getBus() != null;
+        for (LegOperation o : legOperations(events, operation.transformerId(), operation.side())) {
+            if (o.opens() != closed) {
+                return List.of("three-winding transformer '" + operation.transformerId() + "' leg " + operation.side().getNum() + " is "
+                        + (o.opens() ? "opened" : "closed") + " at " + o.timeSeconds() + " s, " + (closed ? "closed" : "open") + " already");
+            }
+            closed = !closed;
         }
         return List.of();
     }
 
+    /** {@code events}' operations of leg {@code side} of {@code transformerId}, in time order. */
+    private static List<LegOperation> legOperations(List<? extends EmtEvent> events, String transformerId, com.powsybl.iidm.network.ThreeSides side) {
+        return events.stream().filter(e -> e instanceof LegOperation o && o.transformerId().equals(transformerId) && o.side() == side)
+                .map(LegOperation.class::cast).sorted(java.util.Comparator.comparingDouble(LegOperation::timeSeconds)).toList();
+    }
+
     /**
-     * Each three-winding transformer's leg the run closes ({@link LegOperation}), open in the load flow: its three poles from the bus it
-     * would be on to its open end's node ({@link #openEnd}, earthed through 1 Gohm as an open end is), open in the steady state and
-     * closing at the order, never opening again - the closed resistance a switch has, as {@link #branchBreakers}' reclosing ones.
+     * Each three-winding transformer's leg the run operates ({@link LegOperation}), on a node of its own - its open end's ({@link
+     * #openEnd}) if the load flow has it open, else {@link #operatedEnd}, earthed through 1 Gohm as a bus is and added to {@code
+     * referenced} -: per phase, from its bus, the closed resistance every backend gives a breaker ({@link
+     * NumericalAids#FAULT_ON_RESISTANCE_OHM}), then a switch per interval it is closed for, as {@link #switchBreakers}' - from the steady
+     * state if the load flow has it closed; opening at its order at its current's first zero, or whatever its current ({@link
+     * FaultClearing#AT_ORDER}).
      */
-    private static void legBreakers(Devices devices, Network network, List<? extends EmtEvent> events, EmtpSimulationSettings settings) {
-        events.stream().filter(LegOperation.class::isInstance).map(LegOperation.class::cast).forEach(operation -> {
-            ThreeWindingsTransformer transformer = network.getThreeWindingsTransformer(operation.transformerId());
-            String busId = transformer.getLeg(operation.side()).getTerminal().getBusBreakerView().getConnectableBus().getId();
-            String end = openEnd(transformer, operation.side().getNum());
-            for (String phase : PHASES) {
-                devices.add("_Sw0", end + "_BRK" + phase, List.of(node(busId, phase.charAt(0)), node(end, phase.charAt(0))),
-                        number(NumericalAids.switchingInstant(operation.timeSeconds(), settings.timeStepSeconds())) + "," + NEVER + ",0,0,0,,1,.1,.001,5,");
+    private static void legBreakers(Devices devices, Network network, List<? extends EmtEvent> events, EmtpSimulationSettings settings,
+                                    List<String> referenced) {
+        java.util.Set<String> written = new java.util.HashSet<>();
+        for (EmtEvent event : events) {
+            if (!(event instanceof LegOperation first) || !written.add(operatedEndKey(first.transformerId(), first.side().getNum()))) {
+                continue;
             }
-        });
+            ThreeWindingsTransformer transformer = network.getThreeWindingsTransformer(first.transformerId());
+            com.powsybl.iidm.network.Terminal terminal = transformer.getLeg(first.side()).getTerminal();
+            boolean closedAtStart = terminal.getBusBreakerView().getBus() != null;
+            String busId = terminal.getBusBreakerView().getConnectableBus().getId();
+            String end;
+            if (closedAtStart) {
+                end = operatedEnd(transformer.getId(), first.side().getNum());
+                referenced.add(end);
+            } else {
+                end = openEnd(transformer, first.side().getNum());
+            }
+            List<String[]> intervals = new ArrayList<>();
+            String close = closedAtStart ? STEADY_STATE_START : null;
+            for (LegOperation operation : legOperations(events, first.transformerId(), first.side())) {
+                String instant = number(NumericalAids.switchingInstant(operation.timeSeconds(), settings.timeStepSeconds()));
+                if (operation.opens()) {
+                    intervals.add(new String[] {close, instant, number(operation.clearing() == FaultClearing.AT_ORDER ? ANY_CURRENT_AMPERES : 0.0)});
+                    close = null;
+                } else {
+                    close = instant;
+                }
+            }
+            if (close != null) {
+                intervals.add(new String[] {close, NEVER, "0"});
+            }
+            for (String phase : PHASES) {
+                String inner = end + "_S" + phase;
+                devices.add("_RLC", end + "_R" + phase, List.of(node(busId, phase.charAt(0)), inner), rl(NumericalAids.FAULT_ON_RESISTANCE_OHM, 0.0));
+                for (int k = 0; k < intervals.size(); k++) {
+                    String[] interval = intervals.get(k);
+                    devices.add("_Sw0", end + "_BRK" + phase + (k == 0 ? "" : String.valueOf(k + 1)), List.of(inner, node(end, phase.charAt(0))),
+                            interval[0] + "," + interval[1] + "," + interval[2] + ",0,0,,1,.1,.001,5,");
+                }
+            }
+        }
     }
 
     /** The electrical nodes of the network being written and its run ({@link ElectricalNodes}): which buses closed switches join. */
