@@ -100,6 +100,34 @@ public class EmtpVscFaultAgainstPscadTest {
                 TRANSIENT_TOLERANCE, true);
     }
 
+    /**
+     * Upstream's example 2 with its converters' YNd11 transformers described on them ({@code -described-transformers}, {@code 3fde71ed}),
+     * written from its intermediate network as the pipeline writes it - each converter made again behind its transformer, on its valve side
+     * -, and those transformers given a saturable core ({@code -saturable-described-transformers}, {@code 37014e49}, at a converter
+     * transformer's 15% leakage since {@code 6394fb99}): step 1's three-phase fault at B2, by 5 ms windows. PSCAD from rest, as step 1's,
+     * the saturable bench from its load flow ({@code PscadProSimulation#runFromSteadyState}): from rest, the inrush leaves its cores a DC
+     * flux that hardly decays. Even so, PSCAD's restart keeps what its template's 10 s left of that flux, and the fault leaves EMTP's cores
+     * some too: the cores' even harmonics put a 50 Hz ripple of 1e-3 pu on the powers and voltages, which 5 ms windows would carry -
+     * 1.9e-3 pu apart in the steady state -, so the saturable bench by windows of a period, 20 ms.
+     *
+     * <p>Run 2026-12-08, 107 s the two: the described bench settled within 6.0e-5 pu of PSCAD's (VSC2's power), through the fault and the
+     * recovery within 1.1e-2 (VSC2's Q), 5.9e-3 (VSC2's AC voltage), the DC voltages 1.8e-4 - step 1's figures; the saturable bench
+     * settled within 7.0e-4 (VSC2's AC voltage), through the fault 7.5e-3 (VSC2's Q), the DC voltages 1.7e-4.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"vsc-monopole-infinite-buses-2-described-transformers", "vsc-monopole-infinite-buses-2-saturable-described-transformers"})
+    void aFaultAtB2BehindDescribedTransformersRunsInEmtpAsInPscadProfessional(String bench) throws IOException {
+        boolean saturable = bench.contains("saturable");
+        String name = saturable ? "vsc-saturable-described-fault" : "vsc-described-fault";
+        Path directory = Files.createDirectories(Path.of("target", "emtp", name, "intermediate"));
+        EmtNetworkPreprocessor.intermediateNetworkScope(LocalComputationManager.getDefault()).write(EmtpVoltageSourceConverterTest.bench(bench),
+                directory, intermediate -> {
+                compare(intermediate::network, start -> List.of(fault("ABC", start)), MONOPOLE, name, saturable ? 20.0e-3 : 5.0e-3, SETTLED_TOLERANCE,
+                        TRANSIENT_TOLERANCE, true, saturable ? 0.0 : PSCAD_SHIFT, PscadSwitching.INTERPOLATED, TIME_STEP, Map.of(), saturable);
+                return null;
+            });
+    }
+
     @Test
     void anUnbalancedFaultAtB2RunsInEmtpAsInPscadProfessionalThroughTheSequences() throws IOException {
         compare("vsc-monopole-infinite-buses", start -> List.of(fault("A", start)), MONOPOLE, "vsc-unbalanced-fault", 10.0e-3, SETTLED_TOLERANCE,
@@ -563,12 +591,25 @@ public class EmtpVscFaultAgainstPscadTest {
     static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
                         double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
                         PscadSwitching switching, double emtpTimeStep, Map<String, double[]> unheld) throws IOException {
+        compare(bench, events, channels, name, window, settledTolerance, transientTolerance, settlesAfter, pscadShift, switching, emtpTimeStep,
+                unheld, false);
+    }
+
+    /** The same, PSCAD restarted from the load flow ({@code PscadProSimulation#runFromSteadyState}) when {@code pscadFromSteadyState}
+     * rather than run from rest. */
+    static void compare(Supplier<Network> bench, DoubleFunction<List<? extends EmtEvent>> events, List<Channel> channels, String name,
+                        double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
+                        PscadSwitching switching, double emtpTimeStep, Map<String, double[]> unheld, boolean pscadFromSteadyState)
+            throws IOException {
         EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench.get(), Path.of("target", "emtp", name),
                 new EmtpSimulationSettings(emtpTimeStep, EMTP_FAULT + 0.45, FREQUENCY), events.apply(EMTP_FAULT)), EmtpSettings.defaults()).output();
         double pscadFault = EMTP_FAULT + pscadShift;
-        PscadOutput pscad = PscadProSimulation.run(bench.get(), Path.of("target", "pscad", name),
-                new PscadSimulationSettings(TIME_STEP, pscadFault + 0.45, FREQUENCY, PscadEdition.PROFESSIONAL, switching), events.apply(pscadFault),
-                PscadProSettings.defaults()).output();
+        PscadSimulationSettings pscadSettings = new PscadSimulationSettings(TIME_STEP, pscadFault + 0.45, FREQUENCY, PscadEdition.PROFESSIONAL,
+                switching);
+        Path pscadDirectory = Path.of("target", "pscad", name);
+        PscadOutput pscad = (pscadFromSteadyState
+                ? PscadProSimulation.runFromSteadyState(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())
+                : PscadProSimulation.run(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())).output();
 
         double[] worstSettled = new double[channels.size()];
         double[] worstTransient = new double[channels.size()];
