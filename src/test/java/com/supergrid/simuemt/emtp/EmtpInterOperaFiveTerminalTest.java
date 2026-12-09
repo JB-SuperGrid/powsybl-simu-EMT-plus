@@ -41,7 +41,8 @@ class EmtpInterOperaFiveTerminalTest {
 
     /**
      * C4N's power reference stepped by 0.05 pu at 0.3 s: its DC voltage's 110 Hz component 0.45 s on, over 27 of its periods, below 1e-5
-     * pu - where, lumped, it had grown to 1.5e-3. Run 2026-12-09: 8.2e-8 pu, the step's own response, 66 to 80 Hz, gone within 0.15 s.
+     * pu - where, lumped, it had grown to 1.5e-3. Run 2026-12-09: 8.2e-8 pu at the rule's proportional gain 0.7572, 3.0e-8 at upstream's
+     * 0.28 ({@code f86ccd4b}), the step's own response, 66 to 80 Hz, gone within 0.15 s.
      */
     @Test
     void aPowerStepAtTheFarEndOfTheLongestCableDiesAway() {
