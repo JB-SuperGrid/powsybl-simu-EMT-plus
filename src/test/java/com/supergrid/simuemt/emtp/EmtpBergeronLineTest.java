@@ -4,12 +4,18 @@
  */
 package com.supergrid.simuemt.emtp;
 
+import com.powsybl.computation.local.LocalComputationManager;
+import com.powsybl.iidm.network.DcLine;
 import com.powsybl.iidm.network.Line;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.circuit.ModalLineParameters;
 import com.powsybl.simuemt.extensions.event.BusFault;
+import com.powsybl.simuemt.extensions.hvdc.BergeronDcLineModel;
+import com.powsybl.simuemt.extensions.hvdc.DcLineModel;
 import com.powsybl.simuemt.extensions.line.BergeronLineModel;
 import com.powsybl.simuemt.extensions.output.Phasor;
+import com.powsybl.simuemt.preprocessing.EmtExtensionsXmlReader;
+import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -25,7 +31,8 @@ import java.util.Locale;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@link BergeronLineModel} lines in EMTP: its constant-parameter line, {@code _TLM}, in Clarke's modes.
+ * {@link BergeronLineModel} lines in EMTP: its constant-parameter line, {@code _TLM}, in Clarke's modes; and {@link BergeronDcLineModel}
+ * DC lines, a {@code _TLM} of one conductor.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -54,6 +61,28 @@ class EmtpBergeronLineTest {
                 + EmtpNetlistWriter.number(3.3e-4));
         assertThat(lines.subList(at + 8, at + 11)).containsExactly("0", "0", "0");
         assertThat(lines).noneMatch(l -> l.startsWith("_RLC;L1_2_"));
+    }
+
+    /** InterOPERA 5T's cables, upstream's {@code bergeronDcLineModel}s: each conductor a {@code _TLM} of one conductor between its DC
+     * nodes - its resistance, surge impedance and travel time, said transposed for EMTP to read no transformation -, no lumped device of
+     * it. */
+    @Test
+    void writesABergeronDcLineAsALineOfOneConductor(@TempDir Path tempDir) throws IOException {
+        Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-5t.xiidm"),
+                ExampleNetworks.resource("/interopera-5t-extensions.xml"));
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        DcLine cable = network.getDcLine("CBL5P");
+        BergeronDcLineModel model = (BergeronDcLineModel) cable.getExtension(DcLineModel.class);
+
+        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+                StandardCharsets.ISO_8859_1);
+
+        int at = lines.indexOf("_TLM;CBL5P;2;2;D5P,D4P,");
+        assertThat(at).isNotNegative();
+        assertThat(lines.subList(at + 1, at + 4)).containsExactly("1,0,1,3,1,1,1,1,", "1 " + EmtpNetlistWriter.number(cable.getR()) + " "
+                + EmtpNetlistWriter.number(model.getSurgeImpedance()) + " " + EmtpNetlistWriter.number(model.getTravelTime()), "0");
+        assertThat(lines).noneMatch(l -> l.startsWith("_RLC;CBL5P"));
+        assertThat(lines.stream().filter(l -> l.startsWith("_TLM;CBL"))).hasSize(15);
     }
 
     /**

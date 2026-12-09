@@ -336,8 +336,8 @@ class EmtpExampleCoverageTest {
         boolean study = STUDIES.contains(name);
         // A DC grid with no V_DC converter, its droop stations sharing the losses the load flow does not know - its DC voltages down, the
         // stations along their droops -: InterOPERA's buses settled 1.2e-3 pu and 0.14 degree off it, EMTP's steady state 7.1e-4, PSCAD
-        // Professional alike (2026-12-03). InterOPERA 5T's buses 1.2e-3 pu and 0.11 degree off (2026-12-09); its undamped 110 Hz DC mode
-        // at station 4, the same in PSCAD Professional - upstream's example, not a backend - only 1.8e-4 pu up to 1 s, unseen at 0.2 s.
+        // Professional alike (2026-12-03). InterOPERA 5T's buses 1.2e-3 pu and 0.11 degree off (2026-12-09), its cables distributed
+        // lines (EmtpInterOperaFiveTerminalTest).
         boolean droopShared = network.getVoltageSourceConverterCount() > 0 && network.getVoltageSourceConverterStream()
                 .noneMatch(c -> c.getControlMode() == com.powsybl.iidm.network.AcDcConverter.ControlMode.V_DC);
         // The described transformers' saturable cores on EMTDC's curve, which load flow 2 takes as their linear magnetizing branch: under

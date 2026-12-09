@@ -26,6 +26,7 @@ import com.powsybl.simuemt.extensions.hvdc.AveragedDcChopperModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedMmcModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscModel;
+import com.powsybl.simuemt.extensions.hvdc.BergeronDcLineModel;
 import com.powsybl.simuemt.extensions.hvdc.ConverterTransformer;
 import com.powsybl.simuemt.extensions.hvdc.DcBreakerModel;
 import com.powsybl.simuemt.extensions.hvdc.DcChopperModel;
@@ -69,7 +70,8 @@ import static com.supergrid.simuemt.emtp.EmtpSynchronousMachines.function;
  *
  * <p><b>The DC side.</b> A DC node is a single node, earthed through 1 Gohm as a bus phase is, its voltage scope ({@code vb:REF_<node>})
  * the node's. A DC line is its resistance and its {@link LumpedDcLineModel}'s inductance in one branch, {@code 16L/Dt} across it, and
- * half its capacitance to earth at each end behind {@code Dt/16C}; or its resistance alone. A DC ground is its resistance to earth, a
+ * half its capacitance to earth at each end behind {@code Dt/16C}; a {@link BergeronDcLineModel}'s, a constant-parameter line of one
+ * conductor ({@link #bergeronDcLine}); or its resistance alone. A DC ground is its resistance to earth, a
  * solid one 0.01 ohm, as ATP's. A DC switch closed, its resistance; a {@link HybridDcBreakerModel} opened through the run, its switch
  * and its ZnO absorber across it ({@link #dcSwitch}); a {@link DcFault}, a switch to earth or to the other DC node through its
  * resistance, letting go of its current at its order.
@@ -191,8 +193,9 @@ final class EmtpVoltageSourceConverters {
     /** Why the DC side cannot be written yet - empty if it can. */
     static List<String> unsupportedDcReasons(Network network) {
         List<String> reasons = new ArrayList<>();
-        network.getDcLineStream().filter(line -> line.getExtension(DcLineModel.class) != null && !(line.getExtension(DcLineModel.class) instanceof LumpedDcLineModel))
-                .forEach(line -> reasons.add("DC line '" + line.getId() + "''s model but the lumped one is not written yet"));
+        network.getDcLineStream().filter(line -> line.getExtension(DcLineModel.class) != null && !(line.getExtension(DcLineModel.class) instanceof LumpedDcLineModel)
+                        && !(line.getExtension(DcLineModel.class) instanceof BergeronDcLineModel))
+                .forEach(line -> reasons.add("DC line '" + line.getId() + "''s model but the lumped and the Bergeron ones is not written yet"));
         return reasons;
     }
 
@@ -277,6 +280,10 @@ final class EmtpVoltageSourceConverters {
             String from = dcNode(line.getDcTerminal1().getDcNode());
             String to = dcNode(line.getDcTerminal2().getDcNode());
             String id = sanitize(line.getId());
+            if (line.getExtension(DcLineModel.class) instanceof BergeronDcLineModel bergeron) {
+                devices.add(bergeronDcLine(id, from, to, line.getR(), bergeron));
+                continue;
+            }
             LumpedDcLineModel model = line.getExtension(DcLineModel.class) instanceof LumpedDcLineModel lumped ? lumped : null;
             double inductance = model == null ? 0.0 : model.getInductance();
             devices.add(element("_RLC", id, List.of(from, to), number(line.getR()) + "," + number(inductance) + ",0,0,0,"));
@@ -1511,6 +1518,20 @@ final class EmtpVoltageSourceConverters {
     private static String clamp01(String x) {
         String floored = "0.5*((" + x + ")+ABS(" + x + "))";
         return "0.5*((" + floored + ")+1-ABS((" + floored + ")-1))";
+    }
+
+    /**
+     * A {@link BergeronDcLineModel}'s DC line as EMTP's constant-parameter line, {@code _TLM}, of one conductor: its resistance, surge
+     * impedance and travel time on a length of 1 (input type 3), EMTP splitting the resistance R/4 - R/2 - R/4 around two lossless halves as
+     * ATP does - one mode, no transformation; no initial condition of its own, EMTP's steady state starting it.
+     */
+    private static EmtpSynchronousMachines.Device bergeronDcLine(String id, String from, String to, double resistanceOhm, BergeronDcLineModel model) {
+        return new EmtpSynchronousMachines.Device("_TLM", List.of("_TLM;" + id + ";2;2;" + from + "," + to + ",",
+                // One conductor, not distortionless, said transposed - EMTP reads a transformation after an untransposed one's mode,
+                // which one conductor has no use for -, input type 3, units EMTP's first.
+                "1,0,1,3,1,1,1,1,",
+                "1 " + number(resistanceOhm) + " " + number(model.getSurgeImpedance()) + " " + number(model.getTravelTime()),
+                "0"));
     }
 
     /** An electrical device: its header - part, name, its pins twice, its nodes - and its data line. */
