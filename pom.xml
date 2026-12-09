@@ -48,8 +48,10 @@
     <properties>
         <java.version>21</java.version>
         <powsybl-simu-emt.version>1.0.0-SNAPSHOT</powsybl-simu-emt.version>
-        <!-- required for later correct replacement of argline by the parent pom -->
-        <argLine/>
+        <!-- Required for the parent pom's later replacement of argLine (@{argLine}). The test JVMs' heap capped: left to the JVM, each may
+             take a quarter of the RAM and keeps what it took - a -Ppscad,emtp fork reached 5.8 GB, while IEEE 39's studies, the heaviest
+             class, keep 1.2 GB live at most (GC log, 2026-12-09): three forks then stay within 13 GB beside PSCAD and EMTP. -->
+        <argLine>-Xmx4g</argLine>
         <!-- Tests tagged pscad run the real PSCAD Professional - licence, compiler and all: left out unless -Ppscad. -->
         <simuemt.plus.tests.excluded.pscad>pscad</simuemt.plus.tests.excluded.pscad>
         <!-- Tests tagged emtp run the real EMTP (emtpopt.exe, licensed): left out unless -Pemtp. -->
@@ -128,6 +130,11 @@
                     <excludedGroups>${simuemt.plus.tests.excluded.pscad}, ${simuemt.plus.tests.excluded.emtp}</excludedGroups>
                     <forkCount>${simuemt.plus.tests.forks}</forkCount>
                     <reuseForks>true</reuseForks>
+                    <!-- Longest classes first, from the run times surefire keeps in .surefire-<hash> (ignored by git): the full -Ppscad,emtp
+                         run on three forks then ends with its short classes - 125 min on 2026-12-09's times rather than 138, its two
+                         longest (PscadProFaultSwingTest 70 min, PscadProExampleCoverageTest 63) no longer started last. Surefire keeps a
+                         file of times per configuration (profiles, -Dtest): the first run of each, with no times yet, keeps its own order. -->
+                    <runOrder>balanced</runOrder>
                     <workingDirectory>${simuemt.plus.tests.directory}</workingDirectory>
                 </configuration>
             </plugin>
@@ -142,7 +149,7 @@
                 <simuemt.plus.tests.excluded.pscad>none</simuemt.plus.tests.excluded.pscad>
                 <!-- Three test JVMs side by side, each in target/fork-<n>: its runs under target/fork-<n>/target, no two classes' folders
                      shared. Three PSCAD Professional instances run licensed side by side: the full -Ppscad,emtp run of 2026-12-07 took
-                     2 h 16 (3 h 30 on two), memory the limit - IEEE 39's fork alone up to 5.8 GB. -Dsimuemt.plus.tests.forks=2 when the
+                     2 h 16 (3 h 30 on two), memory the limit - IEEE 39's fork alone up to 5.8 GB, before the heap cap (argLine). -Dsimuemt.plus.tests.forks=2 when the
                      machine is busy. -->
                 <simuemt.plus.tests.forks>3</simuemt.plus.tests.forks>
                 <simuemt.plus.tests.directory>${project.build.directory}/fork-${surefire.forkNumber}</simuemt.plus.tests.directory>
