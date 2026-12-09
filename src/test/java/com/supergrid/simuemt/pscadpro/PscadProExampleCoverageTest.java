@@ -86,6 +86,10 @@ import static org.assertj.core.api.Assertions.within;
  * PscadCircuitBuilder#SATURABLE_CORE_SNAPSHOT_SECONDS}). Run 2026-12-08: buses within 5.5e-4 pu, converters' powers within 1.9e-6 pu, DC
  * voltages within 6.8e-6 pu.
  *
+ * <p>Run 2026-12-09, InterOPERA's five terminals, their cables distributed lines since upstream's {@code bergeronDcLineModel} - one
+ * lumped pi a conductor, an undamped 110 Hz mode at AC/DC #4 had them 2.3e-2 pu off -: 120 electrical nodes, buses within 1.2e-3 pu,
+ * converters' powers within 2.1e-4 pu, DC voltages within 6.2e-4 pu, in 5 minutes 25 s.
+ *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
