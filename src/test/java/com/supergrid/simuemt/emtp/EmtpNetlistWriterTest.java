@@ -45,7 +45,7 @@ class EmtpNetlistWriterTest {
 
     @Test
     void writesTheCircuitAtpsDeckHas(@TempDir Path tempDir) throws IOException {
-        Path netlist = EmtpNetlistWriter.write(twoBus(), tempDir, SETTINGS);
+        Path netlist = EmtpNetlists.write(twoBus(), tempDir, SETTINGS);
 
         assertThat(netlist.getFileName()).hasToString("two_bus.net");
         Map<String, double[]> devices = devices(netlist);
@@ -80,7 +80,7 @@ class EmtpNetlistWriterTest {
     @Test
     void writesAnInfiniteBusOnALoadAsOnAGenerator(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithInfiniteBusLoad());
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_Vsine;LOAD_a;1;1;ELOADa,", "_RLC;LOAD_Za;2;2;ELOADa,B2a,").noneMatch(l -> l.startsWith("_RLC;LOAD_Ra;"));
     }
 
@@ -91,7 +91,7 @@ class EmtpNetlistWriterTest {
         Network network = ExampleNetworks.createTwoBusNetworkWithEmtExtensions();
         network.getLoad("LOAD").setQ0(-20.0);
         ExampleNetworks.withLoadFlow(network);
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_RLC;LOAD_Ca;1;1;B2a,").noneMatch(l -> l.startsWith("_RLC;LOAD_La;") || l.startsWith("_RLC;LOAD_Ra;"));
     }
 
@@ -100,9 +100,9 @@ class EmtpNetlistWriterTest {
         Network network = twoBus();
         network.getLine("L1_2").setG1(1.0e-6);
 
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(network, tempDir, SETTINGS)).isInstanceOf(PowsyblException.class)
+        assertThatThrownBy(() -> EmtpNetlists.write(network, tempDir, SETTINGS)).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("line 'L1_2' has a shunt conductance");
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(twoBus(), tempDir, SETTINGS, List.of(new BusFault("F", "B9", 'A', 0.2, 0.3))))
+        assertThatThrownBy(() -> EmtpNetlists.write(twoBus(), tempDir, SETTINGS, List.of(new BusFault("F", "B9", 'A', 0.2, 0.3))))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("fault 'F' is on bus 'B9', which the network has not");
     }
 
@@ -113,7 +113,7 @@ class EmtpNetlistWriterTest {
     @Test
     void writesASaturableCoreOnEmtdcsCurveAndRefusesOneItDoesNotWriteYet(@TempDir Path tempDir) throws IOException {
         Network bench = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableTransformerBehindOpenSwitch());
-        String netlist = Files.readString(EmtpNetlistWriter.write(bench, tempDir.resolve("bench"), SETTINGS), StandardCharsets.UTF_8);
+        String netlist = Files.readString(EmtpNetlists.write(bench, tempDir.resolve("bench"), SETTINGS), StandardCharsets.UTF_8);
         assertThat(netlist).contains("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,,", "_Lnonl;T2B_3_LMc;2;2;TT2B_3_1c,,").doesNotContain("_RLC;T2B_3_LMa;");
         List<String> lines = netlist.lines().toList();
         int first = lines.indexOf("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,,");
@@ -130,7 +130,7 @@ class EmtpNetlistWriterTest {
         }
 
         // Dyn11, a bank: across the delta winding 1, from its unit's winding to the phase it ends on, on that unit's 400 kV.
-        String dyn11 = Files.readString(EmtpNetlistWriter.write(EmtpTransformerSaturationTest.dyn11Bench(), tempDir.resolve("dyn11"), SETTINGS),
+        String dyn11 = Files.readString(EmtpNetlists.write(EmtpTransformerSaturationTest.dyn11Bench(), tempDir.resolve("dyn11"), SETTINGS),
                 StandardCharsets.UTF_8);
         List<String> dyn11Lines = dyn11.lines().toList();
         int unitA = java.util.stream.IntStream.range(0, dyn11Lines.size()).filter(k -> dyn11Lines.get(k).startsWith("_Lnonl;T2B_3_LMa;2;2;TT2B_3_1a,B2B"))
@@ -147,14 +147,14 @@ class EmtpNetlistWriterTest {
                 .withFreeFluxes(false).withRz(2.0).withXz(20.0).withConnectionType1(com.powsybl.iidm.network.extensions.WindingConnectionType.Y_GROUNDED)
                 .withConnectionType2(com.powsybl.iidm.network.extensions.WindingConnectionType.Y_GROUNDED).add();
         Network threeLimbReady = ExampleNetworks.withLoadFlow(threeLimb);
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeLimbReady, tempDir.resolve("three-limb"), SETTINGS)).isInstanceOf(PowsyblException.class)
+        assertThatThrownBy(() -> EmtpNetlists.write(threeLimbReady, tempDir.resolve("three-limb"), SETTINGS)).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("transformer 'T2B_3': its core saturation (transformerSaturation) is not supported by the EMTP backend yet");
 
         // Three windings: across winding 1 behind its leakage, the star point referred to it, on upstream's curve at the star bus, rated
         // by leg 1 - 400 kV star, 100 MVA -; leg 1, open in the load flow, closed by a breaker from B2 to its open end, its closed
         // resistance then a switch per phase.
         Network threeWindings = ExampleNetworks.withLoadFlow(ExampleNetworks.createSaturableThreeWindingTransformerBehindOpenLeg());
-        String threeWindingNetlist = Files.readString(EmtpNetlistWriter.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS,
+        String threeWindingNetlist = Files.readString(EmtpNetlists.write(threeWindings, tempDir.resolve("three-windings"), SETTINGS,
                 List.of(com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.ONE, 0.2))),
                 StandardCharsets.UTF_8);
         assertThat(threeWindingNetlist).contains("_Lnonl;T2B_3_4_LMa;2;2;TT2B_3_4_1a,,", "_Lnonl;T2B_3_4_LMc;2;2;TT2B_3_4_1c,,",
@@ -172,19 +172,19 @@ class EmtpNetlistWriterTest {
         }
         // Leg 2, closed in the load flow, opened then reclosed: its own node, a switch from the steady state to the opening, another from
         // the reclosing on; closed again while closed, refused.
-        String reclosed = Files.readString(EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-reclosed"), SETTINGS, List.of(
+        String reclosed = Files.readString(EmtpNetlists.write(threeWindings, tempDir.resolve("leg-reclosed"), SETTINGS, List.of(
                 com.powsybl.simuemt.extensions.event.LegOperation.opening("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.25),
                 com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.3))),
                 StandardCharsets.UTF_8);
         assertThat(reclosed).contains("_RLC;T2B_3_4_W2a;2;2;T2B_3_4_E2a,", "_RLC;T2B_3_4_E2_Ra;2;2;B3a,T2B_3_4_E2_Sa,",
                 "_Sw0;T2B_3_4_E2_BRKa;2;2;T2B_3_4_E2_Sa,T2B_3_4_E2a,", "_Sw0;T2B_3_4_E2_BRKa2;2;2;T2B_3_4_E2_Sa,T2B_3_4_E2a,",
                 "_RLC;REF_T2B_3_4_E2a;");
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(threeWindings, tempDir.resolve("leg-closed-twice"), SETTINGS,
+        assertThatThrownBy(() -> EmtpNetlists.write(threeWindings, tempDir.resolve("leg-closed-twice"), SETTINGS,
                 List.of(com.powsybl.simuemt.extensions.event.LegOperation.closing("T2B_3_4", com.powsybl.iidm.network.ThreeSides.TWO, 0.2))))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("three-winding transformer 'T2B_3_4' leg 2 is closed at 0.2 s, closed already");
         Network line = twoBus();
         line.getLine("L1_2").addExtension(TransformerSaturation.class, new TransformerSaturation<>(1.2, 0.4));
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(line, tempDir.resolve("line"), SETTINGS)).isInstanceOf(PowsyblException.class)
+        assertThatThrownBy(() -> EmtpNetlists.write(line, tempDir.resolve("line"), SETTINGS)).isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("line 'L1_2': a transformerSaturation saturates a transformer's core, and it is no transformer");
     }
 
@@ -201,7 +201,7 @@ class EmtpNetlistWriterTest {
     @Tag("emtp")
     void runsEveryBusOnTheLoadFlow() {
         Network network = twoBus();
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "two-bus"), SETTINGS), EmtpSettings.defaults());
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "two-bus"), SETTINGS), EmtpSettings.defaults());
 
         EmtpOutput output = run.output();
         EmtpSteadyState steadyState = run.steadyState();

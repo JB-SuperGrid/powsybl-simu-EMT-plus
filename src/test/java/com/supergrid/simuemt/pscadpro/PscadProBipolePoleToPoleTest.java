@@ -91,6 +91,6 @@ class PscadProBipolePoleToPoleTest {
                 ExampleNetworks.resource("/vsc-bipole-infinite-buses-extensions.xml"));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, RUN_END, 50.0, PscadEdition.PROFESSIONAL);
-        return PscadProSimulation.run(network, directory, settings, events, PscadProSettings.defaults()).output();
+        return PscadProRuns.run(network, directory, settings, events, PscadProSettings.defaults()).output();
     }
 }

@@ -24,8 +24,8 @@ import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.powsybl.timeseries.DoubleTimeSeries;
 import com.powsybl.timeseries.TimeSeriesIndex;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
-import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -193,7 +193,7 @@ class EmtpTransformerSaturationTest {
     void aThreeWindingSaturableCoreEnergizedRunsInEmtpAsInPscadProfessional() {
         Network network = threeWindingBench();
         EmtpOutput emtp = emtp("saturation-energization-3w-pro", network, LEG_ENERGIZING);
-        PscadOutput pscad = PscadProSimulation.run(network, Path.of("target", "pscad", "saturation-energization-3w"), new PscadSimulationSettings(TIME_STEP,
+        PscadOutput pscad = PscadProRuns.run(network, Path.of("target", "pscad", "saturation-energization-3w"), new PscadSimulationSettings(TIME_STEP,
                 RUN_END, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), LEG_ENERGIZING, PscadProSettings.defaults()).output();
         againstPscad(emtp, pscad, "PSCAD Professional", List.of("B3", "B4"), "B3", 2.0e-4, 3.0e-2, 2.0e-4);
     }
@@ -221,9 +221,9 @@ class EmtpTransformerSaturationTest {
         double runEnd = STEADY_FAULT_CLEARED + 0.1;
         List<EmtEvent> fault = List.of(new BusFault("F", "B2", 'A', STEADY_FAULT, STEADY_FAULT_CLEARED));
         String name = "saturation-steady-state";
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), fault), EmtpSettings.defaults()).output();
-        PscadOutput pscad = PscadProSimulation.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+        PscadOutput pscad = PscadProRuns.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), fault, PscadProSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (String bus : List.of("B2", "B3")) {
@@ -327,7 +327,7 @@ class EmtpTransformerSaturationTest {
      * EMTP's against PSCAD's: the currents within 5e-3 of the largest, the fluxes within 2e-3 pu. */
     private static void againstPscadProfessional(String name, Network network, double fluxBase, double currentBase) {
         EmtpOutput emtp = emtp(name + "-pro", network);
-        PscadOutput pscad = PscadProSimulation.run(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+        PscadOutput pscad = PscadProRuns.run(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
                 RUN_END, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), ENERGIZING, PscadProSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         double largest = 0.0;
@@ -357,7 +357,7 @@ class EmtpTransformerSaturationTest {
     }
 
     private static EmtpOutput emtp(String name, Network network, List<EmtEvent> events) {
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY),
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY),
                 events), EmtpSettings.defaults()).output();
     }
 

@@ -48,7 +48,7 @@ class EmtpCoupledLineTest {
     @CsvSource({"false", "true"})
     void writesACoupledLine(boolean openPhaseA, @TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.createCoupledLineBench(openPhaseA);
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
         assertThat(lines).contains(openPhaseA ? "_PI;L1_2;6;6;L1_2_OKa,B1b,B1c,L1_2_OMa,B2b,B2c," : "_PI;L1_2;6;6;B1a,B1b,B1c,B2a,B2b,B2c,");
         CoupledLineParameters coupled = CoupledLineParameters.of(network.getLine("L1_2"));
@@ -67,7 +67,7 @@ class EmtpCoupledLineTest {
     void aCoupledLineRunsOnItsClosedForm(boolean openPhaseA, boolean lineShunt) {
         Network network = ExampleNetworks.withLoadFlow(lineShunt ? ExampleNetworks.createCoupledLineShuntBench(openPhaseA, true)
                 : ExampleNetworks.createCoupledLineBench(openPhaseA));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "coupled-" + openPhaseA + "-" + lineShunt),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "coupled-" + openPhaseA + "-" + lineShunt),
                 new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY)), EmtpSettings.defaults()).output();
         double[][] v1 = new double[3][];
         double[][] v2 = new double[3][];

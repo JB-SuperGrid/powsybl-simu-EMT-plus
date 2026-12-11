@@ -272,7 +272,7 @@ class PscadProFaultSwingTest {
                     settings.switching());
         }
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, workDir, settings, fault.events(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, workDir, settings, fault.events(), PscadProSettings.defaults());
 
         PscadOutput output = run.output();
         Map<String, DoubleTimeSeries> curves = output.curves();
@@ -430,7 +430,7 @@ class PscadProFaultSwingTest {
         Network network = ExampleNetworks.withLoadFlow(fault.network().get());
         Path workDir = Files.createDirectories(Path.of("target", "fault-swing", name));
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
 
         Map<String, DoubleTimeSeries> curves = run.output().curves();
         writeCsv(curves, workDir.resolveSibling(name + ".csv"));
@@ -513,7 +513,7 @@ class PscadProFaultSwingTest {
         Network network = ExampleNetworks.withLoadFlow(fault.network().get());
         Path workDir = Files.createDirectories(Path.of("target", "fault-swing", name));
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
 
         Map<String, DoubleTimeSeries> curves = run.output().curves();
         writeCsv(curves, workDir.resolveSibling(name + ".csv"));
@@ -574,7 +574,7 @@ class PscadProFaultSwingTest {
         Network network = ExampleNetworks.withLoadFlow(fault.network().get());
         Path workDir = Files.createDirectories(Path.of("target", "fault-swing", name));
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, workDir, fault.settings(), fault.events(), PscadProSettings.defaults());
 
         PscadOutput output = run.output();
         Map<String, DoubleTimeSeries> curves = output.curves();

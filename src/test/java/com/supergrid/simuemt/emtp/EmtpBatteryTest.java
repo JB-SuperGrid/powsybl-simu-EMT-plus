@@ -13,8 +13,8 @@ import com.powsybl.simuemt.pscad.PscadOutput;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
-import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -45,7 +45,7 @@ class EmtpBatteryTest {
     /** The battery on the two-bus bench: its probes, its coupling reactors, its PLL, its regulator. */
     @Test
     void writesAReecCBattery(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY), List.of()),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY), List.of()),
                 StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_RLC;BAT_LCa;2;2;BAT_Ka,B2a,", "_c_fslim;BAT_PF;4;4;BAT_PF,BAT_PREF,0,0,");
     }
@@ -69,7 +69,7 @@ class EmtpBatteryTest {
         double crest = b2.getVoltageLevel().getNominalV() * 1.0e3 * Math.sqrt(2.0 / 3.0);
         double id0 = -network.getBattery("BAT").getTerminal().getP() / 100.0 / loadFlow;
         double iq0 = -network.getBattery("BAT").getTerminal().getQ() / 100.0 / loadFlow;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "battery-held"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "battery-held"), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), List.of()), EmtpSettings.defaults()).output();
         String b2a = EmtpNetlistWriter.voltageScope("B2", 'A');
         SoftAssertions softly = new SoftAssertions();
@@ -111,7 +111,7 @@ class EmtpBatteryTest {
         double runEnd = 4.0;
         Network network = bench();
         double p0 = -network.getBattery("BAT").getTerminal().getP() / 100.0;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "battery-fault"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "battery-fault"), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), List.of(EmtpVscFaultAgainstPscadTest.fault("ABC", fault))), EmtpSettings.defaults()).output();
         double[] iq = new double[4];
         for (int k = 0; k < 4; k++) {
@@ -161,9 +161,9 @@ class EmtpBatteryTest {
         double window = 5.0e-3;
         String name = "battery-fault-pscad";
         List<EmtEvent> events = List.of(EmtpVscFaultAgainstPscadTest.fault("ABC", fault));
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(infiniteBusBench(), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(infiniteBusBench(), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), events), EmtpSettings.defaults()).output();
-        PscadOutput pscad = PscadProSimulation.runFromSteadyState(infiniteBusBench(), Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+        PscadOutput pscad = PscadProRuns.runFromSteadyState(infiniteBusBench(), Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), events, PscadProSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (String quantity : List.of("VT", "IQ", "ID")) {

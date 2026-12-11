@@ -50,7 +50,7 @@ class EmtpInterOperaFiveTerminalTest {
                 ExampleNetworks.resource("/interopera-5t-extensions.xml"));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
 
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "interopera-5t-power-step"),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "interopera-5t-power-step"),
                 new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY), List.of(new ConverterPowerStep("C4N", STEP, 0.05))), EmtpSettings.defaults())
                 .output();
 

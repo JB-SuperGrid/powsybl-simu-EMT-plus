@@ -56,7 +56,7 @@ class EmtpConstantPowerLoadTest {
         if (raised) {
             load.setP0(1.2 * load.getP0());
         }
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "constant-power-" + bench),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "constant-power-" + bench),
                 new EmtpSimulationSettings(TIME_STEP, 0.3, FREQUENCY)), EmtpSettings.defaults()).output();
         Line line = network.getLine("L1_2");
         double[][] loadBus = new double[3][];
@@ -86,7 +86,7 @@ class EmtpConstantPowerLoadTest {
     void aConstantPowerLoadRidesThroughAFaultOnItsOwnBus() {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithConstantPowerLoad());
         double runEnd = 6.0;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "constant-power-fault"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "constant-power-fault"), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b2-a-1.5-1.6.xml"))), EmtpSettings.defaults()).output();
         Phasor early = output.fundamentalPhasor(EmtpNetlistWriter.voltageScope("B1", 'A'), FREQUENCY, 0.5, 0.6);
         Phasor beforeFault = output.fundamentalPhasor(EmtpNetlistWriter.voltageScope("B1", 'A'), FREQUENCY, 1.3, 1.4);

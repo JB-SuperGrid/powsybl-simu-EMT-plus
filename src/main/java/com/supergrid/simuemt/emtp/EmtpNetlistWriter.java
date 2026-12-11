@@ -26,6 +26,7 @@ import com.powsybl.iidm.network.extensions.ThreeWindingsTransformerPhaseAngleClo
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerFortescue;
 import com.powsybl.iidm.network.extensions.TwoWindingsTransformerPhaseAngleClock;
 import com.powsybl.iidm.network.extensions.WindingConnectionType;
+import com.powsybl.simuemt.extensions.EmtIntermediateNetwork;
 import com.powsybl.simuemt.extensions.EmtSupportedModels;
 import com.powsybl.simuemt.extensions.GeneratorModel;
 import com.powsybl.simuemt.extensions.LoadModel;
@@ -162,8 +163,10 @@ public final class EmtpNetlistWriter {
     }
 
     /** {@code network}'s netlist through {@code events}, written into {@code directory}; refused for a network or an event this does
-     * not write yet. */
+     * not write yet, and for a network whose converters the intermediate network completes, not written from it - as upstream's
+     * writers refuse it ({@link EmtIntermediateNetwork#checkWrittenFromIntermediateNetwork}): every backend starts from load flow 2. */
     public static Path write(Network network, Path directory, EmtpSimulationSettings settings, List<? extends EmtEvent> events) {
+        EmtIntermediateNetwork.checkWrittenFromIntermediateNetwork(network, "EMTP");
         List<String> refused = new ArrayList<>(unsupported(network));
         for (EmtEvent event : events) {
             if (event instanceof DcFault || event instanceof DcSwitchOperation) {

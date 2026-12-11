@@ -58,7 +58,7 @@ class EmtpExcitationLimiterTest {
         Generator generator = network.getGenerator("GEN");
         double ifd0 = MachineInitialState.subtransient(generator, (SubtransientMachineModel) generator.getExtension(GeneratorModel.class), 0.0).efd();
         generator.addExtension(OverexcitationLimiterModel.class, new Oel1BModel(true, takeover, ifd0 + 0.1, 0.1, 0.05, 12.0, ifd0, -5.0));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "oel-" + (takeover ? "takeover" : "summing")),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "oel-" + (takeover ? "takeover" : "summing")),
                 new EmtpSimulationSettings(TIME_STEP, 4.0, FREQUENCY), EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b2-a-2.5-2.6-at-order.xml"))),
                 EmtpSettings.defaults()).output();
         double[][] xyce = {{293.9422, 310.1115, 322.3052, 333.2370, 330.1104}, {294.4517, 312.4565, 325.6556, 334.6196, 330.0989}};
@@ -91,7 +91,7 @@ class EmtpExcitationLimiterTest {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithVoltsPerHertzLimiter(derivative));
         double limit = ((KundurVoltsPerHertzLimiterModel) network.getGenerator("GEN").getExtension(VoltsPerHertzLimiterModel.class)).getLimit();
         double stepAt = 0.5;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "vhz-" + (derivative ? "pid" : "pi")),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "vhz-" + (derivative ? "pid" : "pi")),
                 new EmtpSimulationSettings(TIME_STEP, 12.0, FREQUENCY), List.of(new VoltageReferenceStep("GEN", stepAt, 0.05))), EmtpSettings.defaults()).output();
         String error = "control:GEN_VHZE";
         String out = "control:GEN_VHZO";
@@ -201,7 +201,7 @@ class EmtpExcitationLimiterTest {
 
     /** {@code network} through a step of {@code delta} on its voltage reference at 0.5 s, run 12 s, kept in {@code target/emtp/<name>}. */
     private static EmtpOutput step(Network network, String name, double delta) {
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, 12.0, FREQUENCY),
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, 12.0, FREQUENCY),
                 List.of(new VoltageReferenceStep("GEN", 0.5, delta))), EmtpSettings.defaults()).output();
     }
 

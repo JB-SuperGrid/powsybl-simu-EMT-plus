@@ -238,7 +238,7 @@ class EmtpInterOperaScenarioTest {
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/" + scenario + ".xml"));
         Network network = bench(benchName, braking);
         String name = scenario + (braking ? "" : "-no-braking");
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "interopera-" + name),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "interopera-" + name),
                 new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY), events), EmtpSettings.defaults()).output();
         Run run = new Run(network, output, runEnd);
         Set<String> blocked = events.stream().filter(ConverterBlocking.class::isInstance).map(e -> ((ConverterBlocking) e).converterId())

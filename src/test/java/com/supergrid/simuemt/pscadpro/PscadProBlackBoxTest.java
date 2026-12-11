@@ -18,6 +18,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -264,11 +265,11 @@ class PscadProBlackBoxTest {
         double seconds = 3.8;
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, seconds, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
         List<SwitchOperation> reclosing = List.of(SwitchOperation.opening("BRK2", 2.5), SwitchOperation.closing("BRK2", 3.0));
-        PscadProSimulation.PscadProRun blackBox = PscadProSimulation.run(islandBench(variant), Path.of("target", name), settings,
+        PscadProSimulation.PscadProRun blackBox = PscadProRuns.run(islandBench(variant), Path.of("target", name), settings,
                 reclosing, PscadProSettings.defaults());
-        PscadProSimulation.PscadProRun white = PscadProSimulation.run(islandBench(""), Path.of("target", name + "-white"), settings, reclosing,
+        PscadProSimulation.PscadProRun white = PscadProRuns.run(islandBench(""), Path.of("target", name + "-white"), settings, reclosing,
                 PscadProSettings.defaults());
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(variant), Path.of("target", "emtp", emtpDirectory),
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(islandBench(variant), Path.of("target", "emtp", emtpDirectory),
                 new EmtpSimulationSettings(TIME_STEP, seconds - SHIFT, FREQUENCY), List.of(SwitchOperation.opening("BRK2", 2.5 - SHIFT),
                         SwitchOperation.closing("BRK2", 3.0 - SHIFT))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
@@ -331,9 +332,9 @@ class PscadProBlackBoxTest {
     private static void rejection(String name, Network blackBoxNetwork, Network whiteNetwork, double voltageTolerance) {
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, 7.2, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
         List<LoadStep> rejection = List.of(new LoadStep("LOAD", 2.7, 0.6));
-        PscadProSimulation.PscadProRun blackBox = PscadProSimulation.run(ExampleNetworks.withLoadFlow(blackBoxNetwork), Path.of("target", name), settings,
+        PscadProSimulation.PscadProRun blackBox = PscadProRuns.run(ExampleNetworks.withLoadFlow(blackBoxNetwork), Path.of("target", name), settings,
                 rejection, PscadProSettings.defaults());
-        PscadProSimulation.PscadProRun white = PscadProSimulation.run(ExampleNetworks.withLoadFlow(whiteNetwork), Path.of("target", name + "-white"), settings,
+        PscadProSimulation.PscadProRun white = PscadProRuns.run(ExampleNetworks.withLoadFlow(whiteNetwork), Path.of("target", name + "-white"), settings,
                 rejection, PscadProSettings.defaults());
         SoftAssertions softly = new SoftAssertions();
         for (double start : new double[] {1.0, 2.5, 2.72, 3.2, 4.2, 5.7, 7.16}) {
@@ -365,12 +366,12 @@ class PscadProBlackBoxTest {
                                 double faultStart, double faultEnd, double[] starts, List<Measurement> measurements, Tolerances tolerances) {
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, seconds, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
         BusFault fault = new BusFault("FLTA", faultBus, 'A', faultStart, faultEnd, FaultClearing.AT_CURRENT_ZERO);
-        PscadProSimulation.PscadProRun blackBox = PscadProSimulation.run(blackBoxNetwork.get(), Path.of("target", name), settings, List.of(fault),
+        PscadProSimulation.PscadProRun blackBox = PscadProRuns.run(blackBoxNetwork.get(), Path.of("target", name), settings, List.of(fault),
                 PscadProSettings.defaults());
-        PscadProSimulation.PscadProRun white = PscadProSimulation.run(whiteNetwork.get(), Path.of("target", name + "-white"), settings, List.of(fault),
+        PscadProSimulation.PscadProRun white = PscadProRuns.run(whiteNetwork.get(), Path.of("target", name + "-white"), settings, List.of(fault),
                 PscadProSettings.defaults());
         BusFault emtpFault = new BusFault("FLTA", faultBus, 'A', faultStart - SHIFT, faultEnd - SHIFT, FaultClearing.AT_CURRENT_ZERO);
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(blackBoxNetwork.get(), Path.of("target", "emtp", name + "-pro"),
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(blackBoxNetwork.get(), Path.of("target", "emtp", name + "-pro"),
                 new EmtpSimulationSettings(TIME_STEP, seconds - SHIFT, FREQUENCY), List.of(emtpFault)), EmtpSettings.defaults()).output();
 
         SoftAssertions softly = new SoftAssertions();

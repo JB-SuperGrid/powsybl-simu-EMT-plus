@@ -125,7 +125,7 @@ class EmtpCigreDcs2BlackBoxTest {
     }
 
     private static EmtpOutput run(Network network, String directory, EmtpSimulationSettings settings, List<EmtEvent> events) {
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", directory), settings, events), EmtpSettings.defaults()).output();
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", directory), settings, events), EmtpSettings.defaults()).output();
     }
 
     /**

@@ -12,6 +12,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -63,9 +64,9 @@ class PscadProThreeLimbRestartTest {
     void aThreeWindingThreeLimbCoreRestartsSteadyInPscadProfessional(String core) {
         boolean magnetized = "magnetized".equals(core);
         List<EmtEvent> fault = EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b3-a-0.1-0.15-at-order.xml"));
-        PscadProSimulation.PscadProRun pscad = PscadProSimulation.runFromSteadyState(bench(magnetized), Path.of("target", "three-limb-restart-" + core),
+        PscadProSimulation.PscadProRun pscad = PscadProRuns.runFromSteadyState(bench(magnetized), Path.of("target", "three-limb-restart-" + core),
                 SETTINGS, fault, PscadProSettings.defaults());
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench(magnetized), Path.of("target", "emtp", "three-limb-restart-" + core),
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(bench(magnetized), Path.of("target", "emtp", "three-limb-restart-" + core),
                 new EmtpSimulationSettings(TIME_STEP, 0.3, FREQUENCY), fault), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (String bus : List.of("B2", "B3", "B4")) {

@@ -102,7 +102,7 @@ class PscadProBeyondFreeTest {
         ExampleNetworks.withLoadFlow(network);
         double runEnd = 0.2;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
 
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
         Bus b1 = network.getBusBreakerView().getBus("B1");
@@ -164,11 +164,11 @@ class PscadProBeyondFreeTest {
         Network control = bench.get();
         control.getGenerator("GEN").addExtension(GeneratorModel.class, new InfiniteBusGeneratorModel(0.0, 0.0));
         ExampleNetworks.withLoadFlow(control);
-        PscadProSimulation.PscadProRun controlRun = PscadProSimulation.runFromSteadyState(control, tempDir.resolve("control"), settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun controlRun = PscadProRuns.runFromSteadyState(control, tempDir.resolve("control"), settings(runEnd), List.of(), PRO);
         Network network = Double.isNaN(percent) ? ExampleNetworks.withMagnetizingAdmittanceOnThePhaseShifters(bench.get()) : magnetizingAt(bench.get(), percent);
         network.getGenerator("GEN").addExtension(GeneratorModel.class, new InfiniteBusGeneratorModel(0.0, 0.0));
         ExampleNetworks.withLoadFlow(network);
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir.resolve("magnetizing"), settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir.resolve("magnetizing"), settings(runEnd), List.of(), PRO);
 
         double bound = magnetizingDropAcrossTheLeakage(network);
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
@@ -268,7 +268,7 @@ class PscadProBeyondFreeTest {
         ExampleNetworks.withLoadFlow(network);
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, 0.4, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings, events("fault-b3-a-0.1-0.15-at-order"), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings, events("fault-b3-a-0.1-0.15-at-order"), PRO);
 
         PscadCircuit circuit = run.project().circuit();
         PscadSteadyState state = PscadSteadyState.solve(circuit, settings);
@@ -327,7 +327,7 @@ class PscadProBeyondFreeTest {
         Line line = network.getLine("L1_2B");
         double ferranti = 1.0 / (1.0 - line.getX() * line.getB2());
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd),
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd),
                 events("branch-l1_2b-close-one-0.2-two-0.3"), PRO);
 
         double[] dead = SwitchingWindows.leadingUpTo(0.2, 0.06, TIME_STEP);
@@ -386,7 +386,7 @@ class PscadProBeyondFreeTest {
         ExampleNetworks.withLoadFlow(network);
         double runEnd = 0.2;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
 
         String what = connection1 + "-" + connection2 + "-" + connection3 + " " + clock2 + "/" + clock3;
         holdsEveryBusOnTheLoadFlow(run, network, "B2", what, runEnd, new SoftAssertions()).assertAll();
@@ -410,7 +410,7 @@ class PscadProBeyondFreeTest {
         ExampleNetworks.withLoadFlow(network);
         double runEnd = 0.2;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
 
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(run.project().circuit().busNodes()).as("T_GEN's node, the bus's own name").containsEntry("T_GEN", "T_GEN");
@@ -458,7 +458,7 @@ class PscadProBeyondFreeTest {
         double star = Double.parseDouble(transformer.getProperty("v")) * 1.0e3 * legRatedKv / transformer.getRatedU0() * SQRT_TWO_THIRDS;
         double rated = legRatedKv * 1.0e3 * SQRT_TWO_THIRDS;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd),
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd),
                 events("leg-t2_3_4-three-close-0.2"), PRO);
 
         double[] before = SwitchingWindows.leadingUpTo(0.2, 0.06, TIME_STEP);
@@ -499,7 +499,7 @@ class PscadProBeyondFreeTest {
             Network network = ExampleNetworks.withLoadFlow(arrester ? ExampleNetworks.createTwoBusNetworkWithArresterAtTheFarEndOfALineOutOfService()
                     : ExampleNetworks.createTwoBusNetworkWithLineDisconnectedAtBothEnds());
             PscadSimulationSettings settings = new PscadSimulationSettings(5.0e-6, runEnd, FREQUENCY, PscadEdition.PROFESSIONAL);
-            PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir.resolve(arrester ? "arrester" : "bare"),
+            PscadProSimulation.PscadProRun run = PscadProRuns.run(network, tempDir.resolve(arrester ? "arrester" : "bare"),
                     settings, events("branch-l1_2b-close-one-0.2"), PRO);
             for (int p = 0; p < 3; p++) {
                 String channel = run.project().circuit().voltageChannel("BE_L1_2B_2", "ABC".charAt(p));
@@ -529,7 +529,7 @@ class PscadProBeyondFreeTest {
                 .network().get());
         double runEnd = 0.2;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings(runEnd), List.of(), PRO);
 
         Bus b1 = network.getBusBreakerView().getBus("B1");
         SoftAssertions softly = new SoftAssertions();
@@ -565,7 +565,7 @@ class PscadProBeyondFreeTest {
         double star = Double.parseDouble(transformer.getProperty("v")) * 1.0e3 * transformer.getLeg3().getRatedU() / transformer.getRatedU0()
                 * SQRT_TWO_THIRDS;
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir, settings(runEnd), List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, tempDir, settings(runEnd), List.of(), PRO);
 
         double[] last = {runEnd - 0.06, runEnd};
         SoftAssertions softly = new SoftAssertions();

@@ -50,7 +50,7 @@ class EmtpBergeronLineTest {
     void writesAModalBergeronLine(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.createModalBergeronLineBench(true);
         Line line = network.getLine("L1_2");
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
         int at = lines.indexOf("_TLM;L1_2;6;6;B1a,B1b,B1c,B2a,B2b,B2c,");
         assertThat(at).isNotNegative();
@@ -74,7 +74,7 @@ class EmtpBergeronLineTest {
         DcLine cable = network.getDcLine("CBL5P");
         BergeronDcLineModel model = (BergeronDcLineModel) cable.getExtension(DcLineModel.class);
 
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
 
         int at = lines.indexOf("_TLM;CBL5P;2;2;D5P,D4P,");
@@ -100,7 +100,7 @@ class EmtpBergeronLineTest {
     void aDistributedLinesGroundModeRaisesTheHealthyPhaseAsItsTwoPortPredicts() {
         for (boolean groundMode : new boolean[] {false, true}) {
             Network network = ExampleNetworks.createModalBergeronLineBench(groundMode);
-            EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", groundMode ? "bergeron-coupled" : "bergeron-decoupled"),
+            EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", groundMode ? "bergeron-coupled" : "bergeron-decoupled"),
                     new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY), List.of(new BusFault("FLT", "B2", 'A', FAULT, CLEARED))), EmtpSettings.defaults()).output();
             double[] aBefore = complex(output.fundamentalPhasor(EmtpNetlistWriter.voltageScope("B2", 'A'), FREQUENCY, FAULT - 0.06, FAULT - TIME_STEP));
             double[] bBefore = complex(output.fundamentalPhasor(EmtpNetlistWriter.voltageScope("B2", 'B'), FREQUENCY, FAULT - 0.06, FAULT - TIME_STEP));

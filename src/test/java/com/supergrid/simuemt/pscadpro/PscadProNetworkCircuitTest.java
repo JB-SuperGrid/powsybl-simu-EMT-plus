@@ -19,6 +19,7 @@ import com.powsybl.simuemt.pscad.PscadEdition;
 import com.powsybl.simuemt.pscad.PscadFileWriter;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.IntermediateNetworks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,7 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PscadProNetworkCircuitTest {
 
     private static PscadCircuit circuit(Network network, Path tempDir) {
-        return PscadFileWriter.write(network, tempDir, new PscadSimulationSettings(20.0e-6, 3.0, 50.0, PscadEdition.PROFESSIONAL)).circuit();
+        return IntermediateNetworks.written(network, tempDir, intermediate -> PscadFileWriter.write(intermediate, tempDir,
+                new PscadSimulationSettings(20.0e-6, 3.0, 50.0, PscadEdition.PROFESSIONAL)).circuit());
     }
 
     private static Network bench(String bench) {

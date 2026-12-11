@@ -60,7 +60,7 @@ class PscadProBergeronSubsystemsTest {
         Network network = bench();
         double runEnd = SETTINGS.stopTimeSeconds();
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, workDir, SETTINGS, List.of(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, workDir, SETTINGS, List.of(), PscadProSettings.defaults());
 
         try (var snapshots = Files.walk(workDir.resolve("template"))) {
             Path template = snapshots.filter(p -> p.getFileName().toString().equals("two_bus.snp")).findFirst().orElseThrow();

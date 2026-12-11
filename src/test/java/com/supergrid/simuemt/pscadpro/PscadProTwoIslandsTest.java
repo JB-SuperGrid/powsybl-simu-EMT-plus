@@ -51,7 +51,7 @@ class PscadProTwoIslandsTest {
         Network network = scenario.loaded();
         double runEnd = scenario.settings().stopTimeSeconds();
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, workDir, scenario.settings(), scenario.events(),
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, workDir, scenario.settings(), scenario.events(),
                 PscadProSettings.defaults());
 
         try (var snapshots = Files.walk(workDir.resolve("template"))) {

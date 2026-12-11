@@ -75,7 +75,7 @@ class PscadProAc6ALimiterTest {
         PscadSimulationSettings settings = new PscadSimulationSettings(stepMicroseconds * 1.0e-6, RUN_END, FREQUENCY, PscadEdition.PROFESSIONAL,
                 PscadSwitching.ON_TIME_STEP);
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(swingBench(), workDir, settings, events("fault-b2-a-1.5-1.6"),
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(swingBench(), workDir, settings, events("fault-b2-a-1.5-1.6"),
                 PscadProSettings.defaults());
 
         PscadOutput output = run.output();

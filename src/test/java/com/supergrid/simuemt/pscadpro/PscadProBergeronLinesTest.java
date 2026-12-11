@@ -16,6 +16,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -65,8 +66,8 @@ class PscadProBergeronLinesTest {
     void twoBergeronLinesInARowStartSteadyAcrossThreeSubsystems() throws IOException {
         Path workDir = Path.of("target", "bergeron-lines");
         double runEnd = SETTINGS.stopTimeSeconds();
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(bench(), workDir, SETTINGS, List.of(), PscadProSettings.defaults());
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench(), Path.of("target", "emtp", "bergeron-lines"), new EmtpSimulationSettings(TIME_STEP,
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(bench(), workDir, SETTINGS, List.of(), PscadProSettings.defaults());
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(bench(), Path.of("target", "emtp", "bergeron-lines"), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY)), EmtpSettings.defaults()).output();
 
         try (var snapshots = Files.walk(workDir.resolve("template"))) {

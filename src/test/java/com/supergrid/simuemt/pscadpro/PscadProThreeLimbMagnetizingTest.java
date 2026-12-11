@@ -18,6 +18,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -77,9 +78,9 @@ class PscadProThreeLimbMagnetizingTest {
      * {@code {from, to, A, B, C of the first bus, A, B, C of the second}}, kV, within {@code toleranceKv}. */
     private static void compare(Network network, String event, String name, String[] buses, double toleranceKv, double[][] atp) {
         List<EmtEvent> fault = EmtEventsXml.read(ExampleNetworks.resource("/events/" + event + ".xml"));
-        PscadProSimulation.PscadProRun pscad = PscadProSimulation.run(network, Path.of("target", name), new PscadSimulationSettings(TIME_STEP, 0.4,
+        PscadProSimulation.PscadProRun pscad = PscadProRuns.run(network, Path.of("target", name), new PscadSimulationSettings(TIME_STEP, 0.4,
                 FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP), fault, PscadProSettings.defaults());
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, 0.4,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, 0.4,
                 FREQUENCY), fault), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] row : atp) {

@@ -70,7 +70,7 @@ class PscadProMetallicReturnTest {
         PscadProCases.Case scenario = PscadProCases.all().filter(c -> c.name().equals("template-vsc-metallic-return")).findFirst().orElseThrow();
         Network network = ExampleNetworks.withLoadFlow(scenario.network().get());
 
-        PscadOutput run = PscadProSimulation.runFromSteadyState(network, workDir, scenario.settings(), scenario.events(),
+        PscadOutput run = PscadProRuns.runFromSteadyState(network, workDir, scenario.settings(), scenario.events(),
                 PscadProSettings.defaults()).output();
 
         SoftAssertions softly = new SoftAssertions();

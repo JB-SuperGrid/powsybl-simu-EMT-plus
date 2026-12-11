@@ -16,8 +16,8 @@ import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.powsybl.timeseries.DoubleTimeSeries;
 import com.powsybl.timeseries.TimeSeriesIndex;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
-import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -82,9 +82,9 @@ class EmtpLegOperationTest {
      * voltages within {@code tolerance} of PSCAD's crest at every sample but in the 10 ms after each of {@code switchings} - a current's
      * zero to wait for. */
     private static void compare(String name, Network network, List<EmtEvent> events, double runEnd, List<Double> switchings, double tolerance) {
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), events), EmtpSettings.defaults()).output();
-        PscadOutput pscad = PscadProSimulation.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+        PscadOutput pscad = PscadProRuns.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), events, PscadProSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (String bus : BUSES) {

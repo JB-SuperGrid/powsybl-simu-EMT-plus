@@ -21,6 +21,7 @@ import com.powsybl.simuemt.pscad.PscadProjectSerializer;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSteadyState;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.IntermediateNetworks;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -56,7 +57,7 @@ class PscadProSimulationTest {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithIdealInfiniteBusGenerator());
         PscadSimulationSettings settings = new PscadSimulationSettings(50.0e-6, 0.5, 50.0, PscadEdition.PROFESSIONAL);
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir, settings, List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, tempDir, settings, List.of(), PRO);
 
         assertThat(run.project().file()).hasFileName("two_bus.pscx");
         assertThat(tempDir.resolve("two_bus.log")).exists();
@@ -82,7 +83,7 @@ class PscadProSimulationTest {
         ExampleNetworks.withLoadFlow(network);
         PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, 0.3, 50.0, PscadEdition.PROFESSIONAL);
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, tempDir, settings, List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, tempDir, settings, List.of(), PRO);
 
         assertThat(Files.list(tempDir.resolve("template")).anyMatch(p -> p.getFileName().toString().endsWith(".pscx"))).isTrue();
         PscadSteadyState steady = PscadSteadyState.solve(run.project().circuit(), settings);
@@ -145,7 +146,7 @@ class PscadProSimulationTest {
         double runEnd = 4.0;
         PscadSimulationSettings settings = new PscadSimulationSettings(50.0e-6, runEnd, 50.0, PscadEdition.PROFESSIONAL);
 
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir, settings, List.of(), PRO);
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, tempDir, settings, List.of(), PRO);
 
         double from = runEnd - 0.04;
         SoftAssertions softly = new SoftAssertions();
@@ -191,7 +192,8 @@ class PscadProSimulationTest {
     void aFortranComponentCompiles(@TempDir Path tempDir) {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createWindTurbineNetwork());
         PscadSimulationSettings settings = new PscadSimulationSettings(50.0e-6, 0.2, 50.0, PscadEdition.PROFESSIONAL);
-        Path pscx = PscadFileWriter.write(network, tempDir, settings, List.of(), PscadProjectSerializer.PSCX).file();
+        Path pscx = IntermediateNetworks.written(network, tempDir,
+                intermediate -> PscadFileWriter.write(intermediate, tempDir, settings, List.of(), PscadProjectSerializer.PSCX).file());
 
         PscadProRunner.Result result = PscadProRunner.build(pscx, PRO);
 

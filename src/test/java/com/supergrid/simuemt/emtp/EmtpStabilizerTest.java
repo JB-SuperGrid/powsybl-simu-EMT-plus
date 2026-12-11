@@ -125,7 +125,7 @@ class EmtpStabilizerTest {
 
     private static EmtpOutput run(Network bench, String name, double runEnd, String events) {
         Network network = ExampleNetworks.withLoadFlow(bench);
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "stabilizer-" + name), new EmtpSimulationSettings(TIME_STEP, runEnd,
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "stabilizer-" + name), new EmtpSimulationSettings(TIME_STEP, runEnd,
                 FREQUENCY), EmtEventsXml.read(ExampleNetworks.resource("/events/" + events + ".xml"))), EmtpSettings.defaults()).output();
     }
 

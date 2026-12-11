@@ -83,7 +83,7 @@ class EmtpSynchronousMachineTest {
      */
     @Test
     void writesTheExactCircuitOfTheMachinesData(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(loadedMachineWithFieldHeld(), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(loadedMachineWithFieldHeld(), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         int start = lines.indexOf("_SM;GENa;5;3;B1a,GEN_Vf,,");
 
         assertThat(start).as("the machine's phase a").isNotNegative();
@@ -116,7 +116,7 @@ class EmtpSynchronousMachineTest {
         Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/two-bus.xiidm"), ExampleNetworks.resource("/two-bus-extensions.xml"));
         network.getGenerator("GEN").addExtension(TurbineGovernorModel.class, new GenericTurbineGovernorModel("HYGOV4", true, java.util.Map.of("R", 0.05)));
 
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(network, tempDir, SETTINGS))
+        assertThatThrownBy(() -> EmtpNetlists.write(network, tempDir, SETTINGS))
                 .isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("generator 'GEN'")
                 .hasMessageContaining("GenericTurbineGovernorModel is not written yet")
@@ -133,7 +133,7 @@ class EmtpSynchronousMachineTest {
     void writesTheGovernorAsAtpsTacsHasIt(@TempDir Path tempDir) throws IOException {
         Network network = loadedMachineWithFieldHeld();
         network.getGenerator("GEN").addExtension(TurbineGovernorModel.class, new Tgov1Model(true, 0.05, 0.2, 0.0, 1.2, 0.3, 1.0, 0.5));
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_SM;GENa;7;5;B1a,GEN_Pm_1,GEN_Vf,GEN_Omega_1,,", "CTRL=0 0 0 1 0,", "0 1 0 0 4", "_c_fu;GEN_DW;2;2;GEN_DW,GEN_Omega_1,");
         int demand = lines.indexOf("_c_fu;GEN_GOV;2;2;GEN_GOV,GEN_DW,");
@@ -175,7 +175,7 @@ class EmtpSynchronousMachineTest {
     void writesTheStabilizerAsAtpsTacsHasIt(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/two-bus.xiidm"),
                 ExampleNetworks.resource("/two-bus-extensions.xml")));
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_SM;GENa;8;6;B1a,GEN_Vf,GEN_Omega_1,GEN_vd,GEN_vq,,", "0 1 0 0 0", "MSu=1 0 1,",
                 "_c_fu;GEN_DW;2;2;GEN_DW,GEN_Omega_1,", "u[1]-1");
@@ -199,7 +199,7 @@ class EmtpSynchronousMachineTest {
      */
     @Test
     void writesTheRegulatorAsAtpsTacsHasIt(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(loadedMachineWithRegulator(), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(loadedMachineWithRegulator(), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_SM;GENa;7;5;B1a,GEN_Vf,GEN_vd,GEN_vq,,", "CTRL=0 0 0 1 0,", "OBSu=0 1,",
                 "OBS=0 0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0,");
@@ -226,7 +226,7 @@ class EmtpSynchronousMachineTest {
     @Tag("emtp")
     void theLoadedMachineHoldsTheLoadFlow() {
         Network network = loadedMachineWithFieldHeld();
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "machine-loaded"), SETTINGS), EmtpSettings.defaults());
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "machine-loaded"), SETTINGS), EmtpSettings.defaults());
 
         EmtpOutput output = run.output();
         EmtpSteadyState steadyState = run.steadyState();
@@ -265,7 +265,7 @@ class EmtpSynchronousMachineTest {
         List<EmtEvent> shortCircuit = EmtEventsXml.read(ExampleNetworks.resource("/events/faults-b2-a-b-c-0.5-2.5.xml"));
         double faultStart = ((BusFault) shortCircuit.get(0)).closeTimeSeconds();
         Network network = unloadedMachineWithFieldHeld();
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "machine-short"),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "machine-short"),
                 new EmtpSimulationSettings(TIME_STEP, 1.5, FREQUENCY), shortCircuit), EmtpSettings.defaults()).output();
 
         Generator generator = network.getGenerator("GEN");
@@ -427,7 +427,7 @@ class EmtpSynchronousMachineTest {
     void writesTheSt1AAsAtpsTacsHasIt(@TempDir Path tempDir) throws IOException {
         Network network = loadedMachineWithFieldHeld();
         network.getGenerator("GEN").addExtension(ExcitationSystemModel.class, ExampleNetworks.st1AModel());
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_SM;GENa;8;6;B1a,GEN_Vf,GEN_vd,GEN_if,GEN_vq,,",
                 "OBS=0 0 0 0 0 0 0 0 0 0 2 0 0 2 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0,",
@@ -479,7 +479,7 @@ class EmtpSynchronousMachineTest {
     void writesTheDc1AAsAtpsTacsHasIt(@TempDir Path tempDir) throws IOException {
         Network network = loadedMachineWithFieldHeld();
         network.getGenerator("GEN").addExtension(ExcitationSystemModel.class, dc1a());
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_SM;GENa;7;5;B1a,GEN_Vf,GEN_vd,GEN_vq,,", "_c_fs;GEN_VRF;2;2;GEN_VRF,GEN_Vf,",
                 "_c_fu;GEN_VERR;4;4;GEN_VERR,GEN_vd,GEN_vq,GEN_VRF,", "_c_fslim;GEN_VR;4;4;GEN_VR,GEN_VERR,0,0,", "_c_fu;GEN_VEX;3;3;GEN_VEX,GEN_VR,GEN_Vf,",
@@ -734,7 +734,7 @@ class EmtpSynchronousMachineTest {
         List<BusFault> shortCircuit = List.of(new BusFault("FLTA", "B2", 'A', faultStart, runEnd + 1).withResistance(faultOhms),
                 new BusFault("FLTB", "B2", 'B', faultStart, runEnd + 1).withResistance(faultOhms),
                 new BusFault("FLTC", "B2", 'C', faultStart, runEnd + 1).withResistance(faultOhms));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", directory),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", directory),
                 new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY), shortCircuit), EmtpSettings.defaults()).output();
 
         Generator generator = network.getGenerator("GEN");

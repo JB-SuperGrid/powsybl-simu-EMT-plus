@@ -192,7 +192,7 @@ class EmtpDcVoltageBandTest {
     }
 
     private static EmtpOutput run(Network network, String name, String events, double runEnd) {
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY),
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY),
                 EmtEventsXml.read(ExampleNetworks.resource("/events/" + events + ".xml"))), EmtpSettings.defaults()).output();
     }
 

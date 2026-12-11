@@ -52,7 +52,7 @@ class EmtpPassiveFaultTest {
 
     @Test
     void writesTheChargingAndTheFaultAtpsDeckHas(@TempDir Path tempDir) throws IOException {
-        String netlist = Files.readString(EmtpNetlistWriter.write(passiveNetwork(), tempDir, SETTINGS, List.of(SOLID_A))).replace("\r\n", "\n");
+        String netlist = Files.readString(EmtpNetlists.write(passiveNetwork(), tempDir, SETTINGS, List.of(SOLID_A))).replace("\r\n", "\n");
 
         // ATP's deck: at each end, 1.5707963267949 ohm (DELTAT/16C) and .795774715459477 uF to earth.
         assertThat(netlist).contains("_RLC;L1_2_C1a;1;1;B1a,\n1.570796326794897,0,7.95774715459", "_RLC;L1_2_C2c;1;1;B2c,\n1.570796326794897,0,7.95774715459");
@@ -82,7 +82,7 @@ class EmtpPassiveFaultTest {
     @Tag("emtp")
     void aSolidFaultOnPhaseAGroundsItAndItRecovers() {
         Network network = passiveNetwork();
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "passive-fault"), SETTINGS, List.of(SOLID_A)),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "passive-fault"), SETTINGS, List.of(SOLID_A)),
                 EmtpSettings.defaults()).output();
 
         double[] before = SwitchingWindows.leadingUpTo(0.2, 0.06, TIME_STEP);
@@ -142,7 +142,7 @@ class EmtpPassiveFaultTest {
     @Tag("emtp")
     void eachKindOfFaultHoldsItsPhasesWhereTheIntegrationDoes(String name, BusFault fault, String faulted, double[] crestKv) {
         Path directory = Path.of("target", "emtp", "fault-types", name.replaceAll("[^A-Za-z0-9]+", "-"));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(passiveNetwork(), directory, SETTINGS, List.of(fault)), EmtpSettings.defaults()).output();
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(passiveNetwork(), directory, SETTINGS, List.of(fault)), EmtpSettings.defaults()).output();
 
         SoftAssertions softly = new SoftAssertions();
         for (int k = 0; k < faulted.length(); k++) {

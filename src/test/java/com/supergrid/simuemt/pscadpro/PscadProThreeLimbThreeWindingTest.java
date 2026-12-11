@@ -14,6 +14,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -58,9 +59,9 @@ class PscadProThreeLimbThreeWindingTest {
     @Test
     void aThreeLimbThreeWindingCoreRunsInPscadProfessionalAndEmtpAsInAtp() {
         List<EmtEvent> fault = EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b3-a-0.3-0.35-at-order.xml"));
-        PscadProSimulation.PscadProRun pscad = PscadProSimulation.run(bench(), Path.of("target", "three-limb-3w"),
+        PscadProSimulation.PscadProRun pscad = PscadProRuns.run(bench(), Path.of("target", "three-limb-3w"),
                 new PscadSimulationSettings(TIME_STEP, 0.4, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP), fault, PscadProSettings.defaults());
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench(), Path.of("target", "emtp", "three-limb-3w"), new EmtpSimulationSettings(TIME_STEP, 0.4,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(bench(), Path.of("target", "emtp", "three-limb-3w"), new EmtpSimulationSettings(TIME_STEP, 0.4,
                 FREQUENCY), fault), EmtpSettings.defaults()).output();
         PscadOutput output = pscad.output();
         SoftAssertions softly = new SoftAssertions();

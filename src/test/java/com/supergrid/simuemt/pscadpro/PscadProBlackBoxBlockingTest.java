@@ -25,6 +25,7 @@ import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import com.supergrid.simuemt.emtp.EmtpNetlistWriter;
+import com.supergrid.simuemt.emtp.EmtpNetlists;
 import com.supergrid.simuemt.emtp.EmtpOutput;
 import com.supergrid.simuemt.emtp.EmtpRunner;
 import com.supergrid.simuemt.emtp.EmtpSettings;
@@ -180,14 +181,14 @@ class PscadProBlackBoxBlockingTest {
                                 DoubleFunction<List<EmtEvent>> events, double blockedFrom, double blockedTo, double[] starts, List<String> measurements,
                                 Tolerances tolerances, Machine... machines) {
         PscadSimulationSettings settings = new PscadSimulationSettings(TIME_STEP, seconds, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
-        PscadProSimulation.PscadProRun blackBox = PscadProSimulation.run(blackBoxNetwork.get(), Path.of("target", name), settings, events.apply(0.0),
+        PscadProSimulation.PscadProRun blackBox = PscadProRuns.run(blackBoxNetwork.get(), Path.of("target", name), settings, events.apply(0.0),
                 PscadProSettings.defaults());
-        PscadProSimulation.PscadProRun white = PscadProSimulation.run(whiteNetwork.get(), Path.of("target", name + "-white"), settings, events.apply(0.0),
+        PscadProSimulation.PscadProRun white = PscadProRuns.run(whiteNetwork.get(), Path.of("target", name + "-white"), settings, events.apply(0.0),
                 PscadProSettings.defaults());
         EmtpSimulationSettings emtpSettings = new EmtpSimulationSettings(TIME_STEP, seconds - SHIFT, FREQUENCY);
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(blackBoxNetwork.get(), Path.of("target", "emtp", name + "-pro"), emtpSettings,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(blackBoxNetwork.get(), Path.of("target", "emtp", name + "-pro"), emtpSettings,
                 events.apply(SHIFT)), EmtpSettings.defaults()).output();
-        EmtpOutput emtpWhite = EmtpRunner.run(EmtpNetlistWriter.write(whiteNetwork.get(), Path.of("target", "emtp", name + "-pro-white"), emtpSettings,
+        EmtpOutput emtpWhite = EmtpRunner.run(EmtpNetlists.write(whiteNetwork.get(), Path.of("target", "emtp", name + "-pro-white"), emtpSettings,
                 events.apply(SHIFT)), EmtpSettings.defaults()).output();
 
         SoftAssertions softly = new SoftAssertions();

@@ -57,7 +57,7 @@ class EmtpTurbineGovernorTest {
     @Test
     void writesAPowerReferenceStep(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithGoverDtrI8());
-        String netlist = String.join("\n", Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 1.0, FREQUENCY),
+        String netlist = String.join("\n", Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 1.0, FREQUENCY),
                 List.of(new PowerReferenceStep("GEN", STEP, 0.01))), StandardCharsets.ISO_8859_1));
         assertThat(netlist).contains("_c_fu;GEN_GDU;2;2;GEN_GDU,GEN_DW,", "+" + EmtpNetlistWriter.number(0.01) + "*0.5*(1+SIGN(t-(");
     }
@@ -168,7 +168,7 @@ class EmtpTurbineGovernorTest {
 
     private static EmtpOutput run(String name, Supplier<Network> bench, double delta) {
         Network network = ExampleNetworks.withLoadFlow(bench.get());
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "governor-" + name), new EmtpSimulationSettings(TIME_STEP, RUN_END,
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "governor-" + name), new EmtpSimulationSettings(TIME_STEP, RUN_END,
                 FREQUENCY), List.of(new PowerReferenceStep("GEN", STEP, delta))), EmtpSettings.defaults()).output();
     }
 
@@ -254,7 +254,7 @@ class EmtpTurbineGovernorTest {
     @Tag("emtp")
     void aTGov3FastValvesThroughAFault() {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithTGov3());
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "governor-tgov3"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "governor-tgov3"), new EmtpSimulationSettings(TIME_STEP,
                 RUN_END, FREQUENCY), EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b2-abc-0.5-0.6-fast-valving-gen-0.5.xml"))),
                 EmtpSettings.defaults()).output();
         String pressure = "control:GEN_TGPR";
@@ -285,7 +285,7 @@ class EmtpTurbineGovernorTest {
     @Tag("emtp")
     void aGoverNordicAnswersAPowerStepTheWrongWayFirst() {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithGoverNordic());
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "governor-governordic"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "governor-governordic"), new EmtpSimulationSettings(TIME_STEP,
                 20.0, FREQUENCY), List.of(new PowerReferenceStep("GEN", STEP, 0.01))), EmtpSettings.defaults()).output();
         String gate = "control:GEN_GNV";
         SoftAssertions softly = new SoftAssertions();
