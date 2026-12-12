@@ -14,6 +14,7 @@ import com.powsybl.simuemt.pscad.PscadFileWriter;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.IntermediateNetworks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -60,7 +61,8 @@ class PscadProSnapshotSubsystemsTest {
                 .containsExactly("12", "3");
         assertThat(snapshot).containsOnlyOnce(DC_SIDE);
 
-        PscadFileWriter.PscadProject restart = PscadFileWriter.writeRestart(bench(), tempDir, SETTINGS, events(), template);
+        PscadFileWriter.PscadProject restart = IntermediateNetworks.written(bench(), tempDir,
+                intermediate -> PscadFileWriter.writeRestart(intermediate, tempDir, SETTINGS, events(), template));
 
         assertThat(Files.readString(restart.file())).contains("vsc_monopole_infinite_buses_steady.snp");
         assertThat(tempDir.resolve("vsc_monopole_infinite_buses_steady.snp")).hasContent(snapshot);
@@ -78,7 +80,8 @@ class PscadProSnapshotSubsystemsTest {
         Network network = bench();
         Path restart = Files.createDirectories(tempDir.resolve("restart"));
 
-        assertThatThrownBy(() -> PscadFileWriter.writeRestart(network, restart, SETTINGS, events(), moved))
+        assertThatThrownBy(() -> IntermediateNetworks.written(network, restart,
+                intermediate -> PscadFileWriter.writeRestart(intermediate, restart, SETTINGS, events(), moved)))
                 .isInstanceOf(PowsyblException.class)
                 .hasMessageContaining("its converter " + converter + " is not on the load flow")
                 .hasMessageContaining("its DC pole " + pole);

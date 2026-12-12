@@ -18,8 +18,8 @@ import com.powsybl.simuemt.pscad.PscadOutput;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
-import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -52,7 +52,7 @@ class EmtpStaticVarCompensatorTest {
     void writesAnSvc1(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.createTwoBusNetworkWithSvc1();
         ExampleNetworks.runLoadFlow(network);
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY), List.of()),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY), List.of()),
                 StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_RLC;SVC_LCa;2;2;SVC_Ka,B2a,", "_c_fs;SVC_Ha;2;2;SVC_Ha,SVC_Va,", "_c_fslim;SVC_B;4;4;SVC_B,SVC_VE,0,0,");
         assertThat(lines.stream().filter(l -> l.startsWith("_RLC;SVC_Ca;"))).hasSize(1);
@@ -75,7 +75,7 @@ class EmtpStaticVarCompensatorTest {
         Bus b2 = network.getBusBreakerView().getBus("B2");
         double loadFlow = b2.getV() / b2.getVoltageLevel().getNominalV();
         double crest = b2.getVoltageLevel().getNominalV() * 1.0e3 * Math.sqrt(2.0 / 3.0);
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "svc-held"), new EmtpSimulationSettings(TIME_STEP, runEnd,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "svc-held"), new EmtpSimulationSettings(TIME_STEP, runEnd,
                 FREQUENCY), List.of()), EmtpSettings.defaults()).output();
         String b2a = EmtpNetlistWriter.voltageScope("B2", 'A');
         SoftAssertions softly = new SoftAssertions();
@@ -139,9 +139,9 @@ class EmtpStaticVarCompensatorTest {
         double window = 5.0e-3;
         String name = "svc-regulating-pscad";
         List<EmtEvent> events = List.of(EmtpVscFaultAgainstPscadTest.fault("ABC", fault));
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(regulatingSvc(), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, runEnd,
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(regulatingSvc(), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, runEnd,
                 FREQUENCY), events), EmtpSettings.defaults()).output();
-        PscadOutput pscad = PscadProSimulation.runFromSteadyState(regulatingSvc(), Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP, runEnd,
+        PscadOutput pscad = PscadProRuns.runFromSteadyState(regulatingSvc(), Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP, runEnd,
                 FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), events, PscadProSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (String[] channel : new String[][] {{"control:SVC_VM", "SVC_VT"}, {"control:SVC_B", "SVC_B"}}) {
@@ -193,7 +193,7 @@ class EmtpStaticVarCompensatorTest {
         ExampleNetworks.runLoadFlow(network);
         Svc1InitialState initial = Svc1InitialState.of(network.getStaticVarCompensator("SVC"), (Svc1Model) network.getStaticVarCompensator("SVC")
                 .getExtension(StaticVarCompensatorModel.class));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "svc-fault"), new EmtpSimulationSettings(TIME_STEP, 0.7,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "svc-fault"), new EmtpSimulationSettings(TIME_STEP, 0.7,
                 FREQUENCY), List.of(new BusFault("FLT", "B2", 'A', 0.5, 0.6))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(initial.susceptance()).as("the SVC's susceptance in the load flow, pu: its capacitive limit").isCloseTo(0.1, within(1.0e-6));

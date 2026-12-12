@@ -136,8 +136,8 @@ class PscadProExampleCoverageTest {
         double runEnd = gridForming ? GRID_FORMING_RUN_END : RUN_END;
         PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, runEnd, 50.0, PscadEdition.PROFESSIONAL);
         PscadProSimulation.PscadProRun run = hasSaturableCore(network)
-                ? PscadProSimulation.runFromSteadyState(network, tempDir, settings, List.of(), PscadProSettings.defaults())
-                : PscadProSimulation.run(network, tempDir, settings, List.of(), PscadProSettings.defaults());
+                ? PscadProRuns.runFromSteadyState(network, tempDir, settings, List.of(), PscadProSettings.defaults())
+                : PscadProRuns.run(network, tempDir, settings, List.of(), PscadProSettings.defaults());
         PscadCircuit circuit = run.project().circuit();
         PscadOutput out = run.output();
         double from = runEnd - 0.04;

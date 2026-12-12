@@ -854,6 +854,6 @@ class PscadProConvertersTest {
         Network network = ExampleNetworks.withLoadFlow(scenario.network().get());
         PscadSimulationSettings base = scenario.settings();
         PscadSimulationSettings settings = new PscadSimulationSettings(base.timeStepSeconds(), runEnd, base.nominalFrequencyHz(), base.edition(), base.switching());
-        return new Run(network, PscadProSimulation.run(network, tempDir, settings, scenario.events(), PscadProSettings.defaults()).output());
+        return new Run(network, PscadProRuns.run(network, tempDir, settings, scenario.events(), PscadProSettings.defaults()).output());
     }
 }

@@ -51,7 +51,7 @@ class EmtpWindingConnectionTest {
 
     @Test
     void writesAYnd11BankAsAtpsDeckHasIt(@TempDir Path tempDir) throws IOException {
-        Map<String, String[]> devices = devices(EmtpNetlistWriter.write(bench("YNd11"), tempDir, SETTINGS));
+        Map<String, String[]> devices = devices(EmtpNetlists.write(bench("YNd11"), tempDir, SETTINGS));
 
         // ATP, unit A: winding 1 from B2A to earth, 4 ohm and 127.323954473516 mH at 230.94010767585 kV; winding 2 from B3A to B3C,
         // 3 ohm and 95.4929658551372 mH at 200 kV (three times its star-equivalent share across a delta).
@@ -90,7 +90,7 @@ class EmtpWindingConnectionTest {
     @Tag("emtp")
     void everyBusOnTheLoadFlowDisplacedByItsVectorGroup(String group) {
         Network network = bench(group);
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "vector-group-" + group.replaceAll("[^A-Za-z0-9]+", "-")),
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "vector-group-" + group.replaceAll("[^A-Za-z0-9]+", "-")),
                 SETTINGS), EmtpSettings.defaults());
 
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);

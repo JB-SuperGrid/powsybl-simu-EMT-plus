@@ -72,7 +72,7 @@ class EmtpBlackBoxTest {
         Generator generator = network.getGenerator("GEN");
         MachineInitialState initial = MachineInitialState.subtransient(generator, (SubtransientMachineModel) generator.getExtension(
                 com.powsybl.simuemt.extensions.GeneratorModel.class), 0.0);
-        Path netlist = EmtpNetlistWriter.write(network, tempDir, SETTINGS);
+        Path netlist = EmtpNetlists.write(network, tempDir, SETTINGS);
         List<String> lines = Files.readAllLines(netlist, StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("simple_avr_win32.dll")).as("the DLL copied beside the netlist").exists();
@@ -128,11 +128,11 @@ class EmtpBlackBoxTest {
         org.junit.jupiter.api.Assumptions.assumeTrue(length > 4, "the project's path is too long to put the '_' at 100");
         Path cut = Path.of("target", "emtp", "cut-" + "x".repeat(length - 4));
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 0.2, FREQUENCY);
-        Path netlist = EmtpNetlistWriter.write(islandBench("-full-blackbox"), cut, settings);
+        Path netlist = EmtpNetlists.write(islandBench("-full-blackbox"), cut, settings);
         assertThat(netlist.resolveSibling("gfm_vsc_win32.dll").toAbsolutePath().toString().charAt(100)).isEqualTo('_');
         assertThat(Files.readString(netlist, StandardCharsets.ISO_8859_1)).as("the paths spelt from the root on").contains(":\\.\\");
         EmtpOutput shortened = EmtpRunner.run(netlist, EmtpSettings.defaults()).output();
-        EmtpOutput whole = EmtpRunner.run(EmtpNetlistWriter.write(islandBench("-full-blackbox"), Path.of("target", "emtp", "uncut"), settings),
+        EmtpOutput whole = EmtpRunner.run(EmtpNetlists.write(islandBench("-full-blackbox"), Path.of("target", "emtp", "uncut"), settings),
                 EmtpSettings.defaults()).output();
         for (String signal : List.of("control:VSC2_P", "control:VSC2_Q")) {
             assertThat(shortened.mean(signal, 0.18, 0.2)).as(signal).isCloseTo(whole.mean(signal, 0.18, 0.2), within(1e-9));
@@ -147,7 +147,7 @@ class EmtpBlackBoxTest {
         assertThat(EmtpBlackBoxes.unsupportedReasons(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachineAndTypedRegulators())))
                 .isEmpty();
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvr());
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(10.0e-6, 0.1, FREQUENCY)))
+        assertThatThrownBy(() -> EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(10.0e-6, 0.1, FREQUENCY)))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("is sampled every 2.0E-5 s, the run's time step is 1.0E-5 s");
         assertThat(BlackBoxModels.artifactFor(BlackBoxModels.of(network.getGenerator("GEN")), EmtpBlackBoxes.BACKEND,
                 EmtpBlackBoxes.DLL_PLATFORM)).hasValueSatisfying(dll -> assertThat(dll.platform()).isEqualTo("win32"));
@@ -165,9 +165,9 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxAvrRunsAsItsWhiteModel() {
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvr()),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvr()),
                 Path.of("target", "emtp", "black-box-avr"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithEmtExtensions()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithEmtExtensions()),
                 Path.of("target", "emtp", "black-box-avr-white"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.35, 0.37}, {0.60, 0.62}, {0.76, 0.78}}) {
@@ -197,7 +197,7 @@ class EmtpBlackBoxTest {
      * is blocked and its power reference in - never blocked here, a constant 0, and the load flow's power (upstream's {@code 1f71cc38}). */
     @Test
     void writesTheConverterControlsDllDevice(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(vscBench("blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(vscBench("blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("gfl_vsc_win32.dll")).as("the DLL copied beside the netlist").exists();
         List<String> header = EmtpBlackBoxes.header("_cm_dll;VSC1_BBX;12;12;", List.of("VSC1Ma", "VSC1Mb", "VSC1Mc", "VSC1Va", "VSC1Vb", "VSC1Vc",
@@ -213,9 +213,9 @@ class EmtpBlackBoxTest {
                 "_cm_dll;VSC12_BBX;10;10;VSC12Ma,VSC12Mb,VSC12Mc,VSC12Va,VSC12Vb,VSC12Vc,VSC12Ia,VSC12Ib,VSC12Ic,", "VSC12Vdc,");
         // Blocked, it is told so; deblocked, through that input back to 0 (upstream's 3837a194) - refused to a black box that does not read
         // it, never told it was blocked.
-        EmtpNetlistWriter.write(vscBench("transformers-blackbox"), tempDir.resolve("blocked"), SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3)));
+        EmtpNetlists.write(vscBench("transformers-blackbox"), tempDir.resolve("blocked"), SETTINGS, List.of(new ConverterBlocking("VSC1", 0.3)));
         List<EmtEvent> deblocking = List.of(new ConverterBlocking("VSC1", 0.3), new ConverterDeblocking("VSC1", 0.4));
-        List<String> deblocked = Files.readAllLines(EmtpNetlistWriter.write(vscBench("transformers-blackbox"), tempDir.resolve("deblocked"), SETTINGS, deblocking),
+        List<String> deblocked = Files.readAllLines(EmtpNetlists.write(vscBench("transformers-blackbox"), tempDir.resolve("deblocked"), SETTINGS, deblocking),
                 StandardCharsets.ISO_8859_1);
         assertThat(deblocked).as("the deblocked flag").anyMatch(line -> line.startsWith("_c_fu;VSC1_DEB;"));
         Network unaware = vscBench("blackbox");
@@ -224,7 +224,7 @@ class EmtpBlackBoxTest {
         converter.addExtension(BlackBoxModel.class, new BlackBoxModel<>(model.getScope(), model.getElectricalInterface(), model.getSampleTime(),
                 model.getArtifacts(), model.getParameters(), model.getInitialValues(),
                 model.getInputs().stream().filter(input -> input.quantity() != BlackBoxQuantity.CONVERTER_BLOCKED).toList(), model.getOutputs()));
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(unaware, tempDir.resolve("unaware"), SETTINGS, deblocking))
+        assertThatThrownBy(() -> EmtpNetlists.write(unaware, tempDir.resolve("unaware"), SETTINGS, deblocking))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("a black box that does not read its blocking");
     }
 
@@ -233,7 +233,7 @@ class EmtpBlackBoxTest {
      * blocked among them. */
     @Test
     void writesTheWholeConvertersDllDevice(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(gridFormingBench("-converter-blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(gridFormingBench("-converter-blackbox"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(tempDir.resolve("gfm_converter_win32.dll")).as("the DLL copied beside the netlist").exists();
         int device = lines.indexOf("_cm_dll;VSC2_BBX;12;12;VSC2Ma,VSC2Mb,VSC2Mc,VSC2Idc,VSC2Va,VSC2Vb,VSC2Vc,VSC2Ia,VSC2Ib,VSC2Ic,");
@@ -261,9 +261,9 @@ class EmtpBlackBoxTest {
     @Tag("emtp")
     void theReferenceBlackBoxConverterControlRunsAsItsWhiteModel() {
         BusFault fault = new BusFault("FLTA", "B1", 'A', 0.3, 0.35, FaultClearing.AT_CURRENT_ZERO);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(vscBench("blackbox"), Path.of("target", "emtp", "black-box-gfl"), SETTINGS,
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(vscBench("blackbox"), Path.of("target", "emtp", "black-box-gfl"), SETTINGS,
                 List.of(fault)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(vscBench("gfl"), Path.of("target", "emtp", "black-box-gfl-white"), SETTINGS,
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(vscBench("gfl"), Path.of("target", "emtp", "black-box-gfl-white"), SETTINGS,
                 List.of(fault)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.76, 0.78}}) {
@@ -299,9 +299,9 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxMachineRunsAsItsWhiteModel() {
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachine()),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachine()),
                 Path.of("target", "emtp", "black-box-machine"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithHeldSubtransientMachine()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithHeldSubtransientMachine()),
                 Path.of("target", "emtp", "black-box-machine-white"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.0, 0.02}, {0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.60, 0.62}, {0.76, 0.78}}) {
@@ -333,10 +333,10 @@ class EmtpBlackBoxTest {
     @Test
     @Tag("emtp")
     void theReferenceBlackBoxMachineRunsUnderTypedRegulatorsAsItsWhiteModel() {
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(
                 ExampleNetworks.createTwoBusNetworkWithBlackBoxMachineAndTypedRegulators()), Path.of("target", "emtp", "black-box-machine-regulated"), SETTINGS,
                 List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithRegulatedSubtransientMachine()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithRegulatedSubtransientMachine()),
                 Path.of("target", "emtp", "black-box-machine-regulated-white"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.0, 0.02}, {0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.60, 0.62}, {0.76, 0.78}}) {
@@ -367,7 +367,7 @@ class EmtpBlackBoxTest {
     @Test
     void writesTheDllDevicesReadingTheSpeed(@TempDir Path tempDir) throws IOException {
         Network governed = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxGovernor());
-        List<String> governor = Files.readAllLines(EmtpNetlistWriter.write(governed, tempDir.resolve("governor"), SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> governor = Files.readAllLines(EmtpNetlists.write(governed, tempDir.resolve("governor"), SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("governor").resolve("tgov1_win32.dll")).exists();
         int device = governor.indexOf("_cm_dll;GEN_BBX;3;3;GEN_BBPM,GEN_Omega_1,GEN_BBX_DPref,");
         assertThat(device).as("the governor's device").isNotNegative();
@@ -386,13 +386,13 @@ class EmtpBlackBoxTest {
         assertThat(Double.parseDouble(options.get(31))).isCloseTo(pm0, within(1e-12));
         assertThat(options.subList(32, 41)).containsOnly("0");
 
-        List<String> pss = Files.readAllLines(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxPss()),
+        List<String> pss = Files.readAllLines(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxPss()),
                 tempDir.resolve("pss"), SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("pss").resolve("pss1a_win32.dll")).exists();
         assertThat(pss).contains("_cm_dll;GEN_BBX;2;2;GEN_VS,GEN_Omega_1,", "_c_fu;GEN_VERR;4;4;GEN_VERR,GEN_vd,GEN_vq,GEN_VS,")
                 .noneMatch(line -> line.startsWith("_c_fs;GEN_XW;"));
 
-        List<String> avrPss = Files.readAllLines(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndPss()),
+        List<String> avrPss = Files.readAllLines(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndPss()),
                 tempDir.resolve("avr-pss"), SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr-pss").resolve("avr_pss1a_win32.dll")).exists();
         int avr = avrPss.indexOf("_cm_dll;GEN_BBX;5;5;GEN_Vf,GEN_VS,GEN_VT,GEN_Omega_1,GEN_BBX_DVref,");
@@ -409,7 +409,7 @@ class EmtpBlackBoxTest {
     @Test
     void writesTheExcitationWithTheGovernorsDllDevice(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndGovernor());
-        List<String> netlist = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> netlist = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr_tgov1_win32.dll")).exists();
         int device = netlist.indexOf("_cm_dll;GEN_BBX;7;7;GEN_Vf,GEN_BBPM,GEN_VT,GEN_BBX_Vs,GEN_Omega_1,GEN_BBX_DVref,GEN_BBX_DPref,");
         assertThat(device).as("the black box's device").isNotNegative();
@@ -463,9 +463,9 @@ class EmtpBlackBoxTest {
     }
 
     private static void compareRegulated(String name, Network blackBoxNetwork, double vsTolerance, double voltageTolerance) {
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(blackBoxNetwork), Path.of("target", "emtp", name), SETTINGS,
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(blackBoxNetwork), Path.of("target", "emtp", name), SETTINGS,
                 List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithRegulatedSubtransientMachine()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithRegulatedSubtransientMachine()),
                 Path.of("target", "emtp", name + "-white"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.60, 0.62}, {0.76, 0.78}}) {
@@ -497,9 +497,9 @@ class EmtpBlackBoxTest {
     @Tag("emtp")
     void theReferenceBlackBoxGovernorRunsAsItsWhiteModel() {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxGovernor()),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxGovernor()),
                 Path.of("target", "emtp", "black-box-governor"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithTgov1()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithTgov1()),
                 Path.of("target", "emtp", "black-box-governor-white"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {1.00, 1.02}, {2.00, 2.02}, {2.96, 2.98}}) {
@@ -569,7 +569,7 @@ class EmtpBlackBoxTest {
     }
 
     private static EmtpOutput runTwoBus(Network network, String name, EmtpSimulationSettings settings, List<EmtEvent> events) {
-        return EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(network), Path.of("target", "emtp", name), settings, events),
+        return EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(network), Path.of("target", "emtp", name), settings, events),
                 EmtpSettings.defaults()).output();
     }
 
@@ -586,9 +586,9 @@ class EmtpBlackBoxTest {
     @Tag("emtp")
     void theReferenceBlackBoxAvrWithTheGovernorRunsAsItsWhiteModels() {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndGovernor()),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAndGovernor()),
                 Path.of("target", "emtp", "black-box-avr-and-governor"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrAndTgov1()),
                 Path.of("target", "emtp", "black-box-avr-and-governor-white"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {1.00, 1.02}, {2.00, 2.02}, {2.96, 2.98}}) {
@@ -619,7 +619,7 @@ class EmtpBlackBoxTest {
     @Test
     void writesTheExcitationWithItsPssAndTheGovernorsDllDevice(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor());
-        List<String> netlist = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> netlist = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
         assertThat(tempDir.resolve("avr_pss1a_tgov1_win32.dll")).exists();
         int device = netlist.indexOf("_cm_dll;GEN_BBX;7;7;GEN_Vf,GEN_BBPM,GEN_VS,GEN_VT,GEN_Omega_1,GEN_BBX_DVref,GEN_BBX_DPref,");
         assertThat(device).as("the black box's device").isNotNegative();
@@ -643,10 +643,10 @@ class EmtpBlackBoxTest {
     @Tag("emtp")
     void theReferenceBlackBoxAvrWithItsPssAndGovernorRunsAsItsWhiteModels() {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY);
-        Path blackBoxNetlist = EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor()),
+        Path blackBoxNetlist = EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrPssAndGovernor()),
                 Path.of("target", "emtp", "black-box-avr-pss-governor"), settings, List.of(FAULT));
         EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrPss1aAndTgov1()),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithAvrPss1aAndTgov1()),
                 Path.of("target", "emtp", "black-box-avr-pss-governor-white"), settings, List.of(FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(blackBoxNetlist.resolveSibling("avr_pss1a_tgov1_win32.dll")).as("the DLL copied beside the netlist").exists();
@@ -820,9 +820,9 @@ class EmtpBlackBoxTest {
      * the 200 ms after a reclosing at 0.8 s. */
     private static void compareIsland(String name, String blackBoxVariant, double runEnd, List<EmtEvent> events, double voltage, double mean, double throughReclosing) {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(blackBoxVariant), Path.of("target", "emtp", name), settings, events),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(islandBench(blackBoxVariant), Path.of("target", "emtp", name), settings, events),
                 EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(islandBench(""), Path.of("target", "emtp", name + "-white"), settings, events),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(islandBench(""), Path.of("target", "emtp", name + "-white"), settings, events),
                 EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         String scope = EmtpNetlistWriter.voltageScope("B2", 'A');
@@ -955,9 +955,9 @@ class EmtpBlackBoxTest {
     private static void compareDeblocked(String name, Network blackBoxNetwork, Network whiteNetwork, List<EmtEvent> events, List<String[]> phases,
                                          double voltage, double mean) {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 0.8, FREQUENCY);
-        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlistWriter.write(blackBoxNetwork, Path.of("target", "emtp", name), settings, events),
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(blackBoxNetwork, Path.of("target", "emtp", name), settings, events),
                 EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(whiteNetwork, Path.of("target", "emtp", name + "-white"), settings, events),
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(whiteNetwork, Path.of("target", "emtp", name + "-white"), settings, events),
                 EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (double[] window : new double[][] {{0.20, 0.22}, {0.40, 0.42}, {0.52, 0.54}, {0.56, 0.58}, {0.62, 0.64}, {0.76, 0.78}}) {
@@ -983,9 +983,9 @@ class EmtpBlackBoxTest {
      * #GRID_FORMING_VOLTAGE} out of the fault, {@link #GRID_FORMING_FAULT_VOLTAGE} in it, the converters' powers and DC voltages within
      * {@link #GRID_FORMING_MEAN} out of it, {@link #GRID_FORMING_FAULT_MEAN} in it; {@code dll} the binary copied beside the netlist. */
     private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant, String dll) {
-        Path blackBoxNetlist = EmtpNetlistWriter.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
+        Path blackBoxNetlist = EmtpNetlists.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
         EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
-        EmtpOutput white = EmtpRunner.run(EmtpNetlistWriter.write(gridFormingBench(whiteVariant), Path.of("target", "emtp", name + "-white"), SETTINGS,
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(gridFormingBench(whiteVariant), Path.of("target", "emtp", name + "-white"), SETTINGS,
                 List.of(GRID_FORMING_FAULT)), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(blackBoxNetlist.resolveSibling(dll)).as("the DLL copied beside the netlist").exists();

@@ -9,6 +9,7 @@ import com.powsybl.simuemt.pscad.PscadCircuit;
 import com.powsybl.simuemt.pscad.PscadFileWriter;
 import com.powsybl.simuemt.pscad.PscadProjectSerializer;
 import com.powsybl.simuemt.pscad.PscadSnapshot;
+import com.supergrid.simuemt.IntermediateNetworks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -70,8 +71,9 @@ class PscadProBergeronLinesSnapshotTest {
 
     /** The circuit the template was written from. */
     private static PscadCircuit circuit(Path tempDir) throws IOException {
-        return PscadFileWriter.writeTemplate(PscadProBergeronLinesTest.bench(), Files.createDirectories(tempDir.resolve("written")),
-                PscadProBergeronLinesTest.SETTINGS, List.of(), PscadProjectSerializer.PSCX).circuit();
+        Path written = Files.createDirectories(tempDir.resolve("written"));
+        return IntermediateNetworks.written(PscadProBergeronLinesTest.bench(), written, intermediate -> PscadFileWriter.writeTemplate(intermediate,
+                written, PscadProBergeronLinesTest.SETTINGS, List.of(), PscadProjectSerializer.PSCX).circuit());
     }
 
     private static Path template() throws URISyntaxException {

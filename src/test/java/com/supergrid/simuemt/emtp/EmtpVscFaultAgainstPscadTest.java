@@ -28,8 +28,8 @@ import com.powsybl.simuemt.pscad.PscadOutput;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
-import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -601,15 +601,15 @@ public class EmtpVscFaultAgainstPscadTest {
                         double window, double settledTolerance, double transientTolerance, boolean settlesAfter, double pscadShift,
                         PscadSwitching switching, double emtpTimeStep, Map<String, double[]> unheld, boolean pscadFromSteadyState)
             throws IOException {
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(bench.get(), Path.of("target", "emtp", name),
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(bench.get(), Path.of("target", "emtp", name),
                 new EmtpSimulationSettings(emtpTimeStep, EMTP_FAULT + 0.45, FREQUENCY), events.apply(EMTP_FAULT)), EmtpSettings.defaults()).output();
         double pscadFault = EMTP_FAULT + pscadShift;
         PscadSimulationSettings pscadSettings = new PscadSimulationSettings(TIME_STEP, pscadFault + 0.45, FREQUENCY, PscadEdition.PROFESSIONAL,
                 switching);
         Path pscadDirectory = Path.of("target", "pscad", name);
         PscadOutput pscad = (pscadFromSteadyState
-                ? PscadProSimulation.runFromSteadyState(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())
-                : PscadProSimulation.run(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())).output();
+                ? PscadProRuns.runFromSteadyState(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())
+                : PscadProRuns.run(bench.get(), pscadDirectory, pscadSettings, events.apply(pscadFault), PscadProSettings.defaults())).output();
 
         double[] worstSettled = new double[channels.size()];
         double[] worstTransient = new double[channels.size()];

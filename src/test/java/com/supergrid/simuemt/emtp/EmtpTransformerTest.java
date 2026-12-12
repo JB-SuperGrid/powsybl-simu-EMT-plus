@@ -45,7 +45,7 @@ class EmtpTransformerTest {
 
     @Test
     void writesEachPhaseAsAtpsSingleUnit(@TempDir Path tempDir) throws IOException {
-        Map<String, String[]> devices = devices(EmtpNetlistWriter.write(bench("plain"), tempDir, SETTINGS));
+        Map<String, String[]> devices = devices(EmtpNetlists.write(bench("plain"), tempDir, SETTINGS));
 
         // ATP: winding 1 from B2A, 4 ohm and 127.323954473516 mH at 400 kV; winding 2 to B3A, 1 ohm and 31.8309886183791 mH at 200 kV.
         assertThat(devices.get("T2_3_W1a")[0]).isEqualTo("_RLC;T2_3_W1a;2;2;B2a,TT2_3_1a,");
@@ -59,13 +59,13 @@ class EmtpTransformerTest {
 
     @Test
     void writesTheMagnetizingBranchAndTheTapAtpsDecksHave(@TempDir Path tempDir) throws IOException {
-        Map<String, String[]> magnetized = devices(EmtpNetlistWriter.write(bench("magnetized"), tempDir.resolve("magnetized"), SETTINGS));
+        Map<String, String[]> magnetized = devices(EmtpNetlists.write(bench("magnetized"), tempDir.resolve("magnetized"), SETTINGS));
         // ATP: 4 Mohm core loss from T1A to earth; 1.63299 A at 1039.6 Wb-turn, 636.6 H, at winding 1's rated phase voltage.
         assertThat(magnetized.get("T2_3_RMa")[0]).isEqualTo("_RLC;T2_3_RMa;1;1;TT2_3_1a,");
         assertRl(magnetized.get("T2_3_RMa"), 4.0e6, 0.0);
         assertRl(magnetized.get("T2_3_LMa"), 0.0, 1039.6 / 1.63299, 1.0e-5);
 
-        Map<String, String[]> tapped = devices(EmtpNetlistWriter.write(bench("tapped"), tempDir.resolve("tapped"), SETTINGS));
+        Map<String, String[]> tapped = devices(EmtpNetlists.write(bench("tapped"), tempDir.resolve("tapped"), SETTINGS));
         // ATP: winding 1 3.96694214876033 ohm and 94.7037677902187 mH at 400 kV; winding 2 1.2 ohm and 28.6478897565412 mH at 220 kV.
         assertRl(tapped.get("T2_3_W1a"), 3.96694214876033, 0.0947037677902187);
         assertRl(tapped.get("T2_3_W2a"), 1.2, 0.0286478897565412);
@@ -86,7 +86,7 @@ class EmtpTransformerTest {
     @Tag("emtp")
     void everyBusOnTheLoadFlow(String variant) {
         Network network = bench(variant);
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "transformer-" + variant), SETTINGS),
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "transformer-" + variant), SETTINGS),
                 EmtpSettings.defaults());
 
         EmtpOutput output = run.output();

@@ -48,6 +48,7 @@ import com.powsybl.simuemt.pscad.PscadProjectSerializer;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.IntermediateNetworks;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -90,11 +91,10 @@ public final class PscadProCases {
 
         /** The project written into {@code directory} by {@code serializer}: its {@code .pscx} by default. */
         PscadFileWriter.PscadProject write(Path directory, PscadProjectSerializer serializer) {
-            Network loaded = loaded();
-            return switch (kind) {
+            return IntermediateNetworks.written(loaded(), directory, loaded -> switch (kind) {
                 case FROM_REST -> PscadFileWriter.write(loaded, directory, settings, events, serializer);
                 case TEMPLATE -> PscadFileWriter.writeTemplate(loaded, directory, settings, events, serializer);
-            };
+            });
         }
 
         @Override

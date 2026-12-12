@@ -138,7 +138,7 @@ class PscadProSt6BTest {
     /** From rest, as upstream's stored runs: the events after the rotor's release. */
     private static PscadOutput run(Network network, String bench, String events) throws IOException {
         Path workDir = Files.createDirectories(Path.of("target", "st6b", bench));
-        return PscadProSimulation.run(network, workDir, SETTINGS, events(events), PscadProSettings.defaults()).output();
+        return PscadProRuns.run(network, workDir, SETTINGS, events(events), PscadProSettings.defaults()).output();
     }
 
     private static double b1(PscadOutput run, double t) {

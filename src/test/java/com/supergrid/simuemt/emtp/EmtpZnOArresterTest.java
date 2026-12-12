@@ -34,7 +34,7 @@ class EmtpZnOArresterTest {
     /** The clamping arrester on L1_2's B2 end: a column per phase on B2, its reference voltage and its segment, from 0.5 pu. */
     @Test
     void writesAnArresterPerPhase(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithClampingZnOArrester()),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithClampingZnOArrester()),
                 tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)), StandardCharsets.ISO_8859_1);
         int at = lines.indexOf("_ZnO;L1_2_ZNO2a;1;1;B2a,");
         assertThat(at).isNotNegative();
@@ -76,7 +76,7 @@ class EmtpZnOArresterTest {
 
     /** B2's phase-a crest over the run's last period; {@code current}, if given, filled with the arrester's crest current then. */
     private static double crest(Network network, String name, double runEnd, double[] current) {
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(network), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(network), Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY)), EmtpSettings.defaults()).output();
         if (current != null) {
             String column = output.columnNames().stream().filter(c -> c.toUpperCase(Locale.ROOT).contains("L1_2_ZNO2A")).findFirst().orElseThrow(

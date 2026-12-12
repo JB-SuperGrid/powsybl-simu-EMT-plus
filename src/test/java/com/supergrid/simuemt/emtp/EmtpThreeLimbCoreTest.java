@@ -55,7 +55,7 @@ class EmtpThreeLimbCoreTest {
 
     @Test
     void writesTheTankPathAsAClosedDeltaWindingOnEachUnit(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(twoWinding("yny-three-limb"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(twoWinding("yny-three-limb"), tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         // Unit a: winding 1 from B2a to earth, winding 2 from B3a to side 2's isolated star point, and the tank winding from corner 0 to
         // corner 1 - at 230.9, 115.5 and 200 kV, side 2's line voltage, as ATP rates it.
@@ -103,7 +103,7 @@ class EmtpThreeLimbCoreTest {
 
     /** B2b through the fault's last 60 ms against {@code Vb_pre - k Va_pre}, within {@code tolerance} of its pre-fault voltage. */
     private static void assertHealthyPhaseFollows(Network network, String directory, double[] k, double tolerance) {
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", directory), SETTINGS, EARTH_FAULT),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", directory), SETTINGS, EARTH_FAULT),
                 EmtpSettings.defaults()).output();
         BusFault fault = (BusFault) EARTH_FAULT.get(0);
         double[] before = SwitchingWindows.leadingUpTo(fault.closeTimeSeconds(), 0.06, TIME_STEP);

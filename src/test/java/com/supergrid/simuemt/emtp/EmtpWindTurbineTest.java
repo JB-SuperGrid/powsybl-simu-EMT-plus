@@ -47,7 +47,7 @@ class EmtpWindTurbineTest {
      * to earth, upstream's, from the start. */
     @Test
     void writesAWt4bWindPark(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
                 List.of(new ConverterBlocking("WT1", 0.05))), StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_Sw0;WT1_BRFa;2;2;B3a,WT1_Fa,", "_RLC;WT1_BRRa;2;2;B3a,WT1_Fa,", "_Sw0;WT1_BRKa;2;2;WT1_Fa,WT1_Ba,",
                 "_cV;WT1_METa;6;6;WT1_Xa,WT1_Ba,WT1_ZERO,WT1_MVa,WT1_IMa,WT1_MPa,",
@@ -57,7 +57,7 @@ class EmtpWindTurbineTest {
         String[] data = lines.get(snubber + 1).split(",");
         assertThat(Double.parseDouble(data[0])).isCloseTo(NumericalAids.WIND_TURBINE_BUS_SNUBBER_OHM, within(1e-9));
         assertThat(Double.parseDouble(data[2])).isCloseTo(NumericalAids.WIND_TURBINE_BUS_SNUBBER_F, within(1e-18));
-        assertThat(Files.readAllLines(EmtpNetlistWriter.write(bench(), tempDir.resolve("unblocked"), new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        assertThat(Files.readAllLines(EmtpNetlists.write(bench(), tempDir.resolve("unblocked"), new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1)).as("unblocked, none").noneMatch(line -> line.contains("_SNB"));
     }
 
@@ -77,7 +77,7 @@ class EmtpWindTurbineTest {
     @Tag("emtp")
     void theWindParkRidesThroughAVoltageDip() {
         Network network = bench();
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "wt4b-dip"), new EmtpSimulationSettings(TIME_STEP, 1.0,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "wt4b-dip"), new EmtpSimulationSettings(TIME_STEP, 1.0,
                 FREQUENCY), List.of(ExampleNetworks.WIND_TURBINE_DIP)), EmtpSettings.defaults()).output();
         for (double[] w : new double[][] {{0.0, 0.01}, {0.15, 0.2}, {0.25, 0.35}, {0.36, 0.4}, {0.4, 0.45}, {0.45, 0.5}, {0.5, 0.6}, {0.9, 1.0}}) {
             System.out.printf(Locale.ROOT, "WT4B EMTP %.2f-%.2f: U %.4f P %.4f Q %.4f id %.4f iq %.4f frt %.3f%n", w[0], w[1], output.mean("control:WT1_U", w[0], w[1]),
@@ -116,7 +116,7 @@ class EmtpWindTurbineTest {
     @Tag("emtp")
     void theWindParkBlockedLetsGoOfItsCurrent() {
         Network network = bench();
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "wt4b-blocked"), new EmtpSimulationSettings(TIME_STEP, 0.8,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "wt4b-blocked"), new EmtpSimulationSettings(TIME_STEP, 0.8,
                 FREQUENCY), List.of(new ConverterBlocking("WT1", 0.3))), EmtpSettings.defaults()).output();
         for (double[] w : new double[][] {{0.2, 0.3}, {0.3, 0.31}, {0.31, 0.33}, {0.33, 0.36}, {0.36, 0.4}, {0.7, 0.8}}) {
             System.out.printf(Locale.ROOT, "WT4B blocked EMTP %.2f-%.2f: U %.6f P %.6f Q %.6f frt %.3f%n", w[0], w[1], output.mean("control:WT1_U", w[0], w[1]),
@@ -164,7 +164,7 @@ class EmtpWindTurbineTest {
      * 100 characters. */
     @Test
     void writesAWt4bsReactiveControls(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(flagged(true, true, true), tempDir, new EmtpSimulationSettings(20.0e-6, 0.1,
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(flagged(true, true, true), tempDir, new EmtpSimulationSettings(20.0e-6, 0.1,
                 FREQUENCY)), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).anyMatch(line -> line.startsWith("_c_fs;WT1_PF;")).anyMatch(line -> line.startsWith("_c_fu;WT1_QPIN;"))

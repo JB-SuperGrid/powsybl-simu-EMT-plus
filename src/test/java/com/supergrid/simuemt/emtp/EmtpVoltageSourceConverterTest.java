@@ -71,7 +71,7 @@ class EmtpVoltageSourceConverterTest {
      * pole's stand-in, its control. */
     @Test
     void writesEachConverterAndItsDcSide(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench(), tempDir, new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench(), tempDir, new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_RLC;DCL;2;2;DC1P,DC2P,", "5.000000000000000,0.3000000000000000,0,0,0,", "_RLC;DCG1;1;1;DC1G,",
@@ -90,13 +90,13 @@ class EmtpVoltageSourceConverterTest {
      * bipole's five-character ids as well. */
     @Test
     void writesTheSequencesOfADdsrf(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench("vsc-monopole-infinite-buses"), tempDir.resolve("monopole"),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench("vsc-monopole-infinite-buses"), tempDir.resolve("monopole"),
                 new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY)), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_c_fu;VSC1_BND;5;5;VSC1_BND,VSC1_Va,VSC1_Vc,VSC1_Vb,VSC1_TH,", "_c_fs;VSC1_BF3;2;2;VSC1_BF3,VSC1_BE3,",
                 "_c_fs;VSC1_PLI;2;2;VSC1_PLI,VSC1_BE2,", "_c_fu;VSC1_EDN;4;4;VSC1_EDN,VSC1_BF3,VSC1_ZE4,VSC1_UDN,",
                 "_c_fu;VSC1_EMFa;6;6;VSC1_EMFa,VSC1_ED,VSC1_EQ,VSC1_TH,VSC1_EDN,VSC1_EQN,");
-        List<String> bipole = Files.readAllLines(EmtpNetlistWriter.write(bench("vsc-bipole-infinite-buses"), tempDir.resolve("bipole"),
+        List<String> bipole = Files.readAllLines(EmtpNetlists.write(bench("vsc-bipole-infinite-buses"), tempDir.resolve("bipole"),
                 new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY)), StandardCharsets.ISO_8859_1);
         assertThat(bipole).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
     }
@@ -106,7 +106,7 @@ class EmtpVoltageSourceConverterTest {
      * EMTP's 100 characters. */
     @Test
     void writesAProtectedGridFormingConverter(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(EmtpVscFaultAgainstPscadTest.protectedGridForming(), tempDir,
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(EmtpVscFaultAgainstPscadTest.protectedGridForming(), tempDir,
                 new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY)), StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_c_fu;VSC2_PTI;5;5;VSC2_PTI,VSC2_IDCM,VSC2_IMa,VSC2_IMb,VSC2_IMc,");
@@ -125,7 +125,7 @@ class EmtpVoltageSourceConverterTest {
         Network network = EmtExtensionsXmlReader.readNetwork(ExampleNetworks.resource("/interopera-3t.xiidm"),
                 ExampleNetworks.resource("/interopera-3t-extensions.xml"));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_c_fu;CNWP_PLG;3;3;CNWP_PLG,CNWP_BE2,CNWP_VAC,", "_c_fu;CNWP_PLD;4;4;CNWP_PLD,CNWP_BE2,CNWP_PLI,CNWP_VAC,",
@@ -148,7 +148,7 @@ class EmtpVoltageSourceConverterTest {
         Network network = EmtExtensionsXmlReader.readNetwork(EmtpVoltageSourceConverterTest.class.getResourceAsStream("/promotion-dc.xiidm"),
                 EmtpVoltageSourceConverterTest.class.getResourceAsStream("/promotion-dc-extensions.xml"));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
 
         assertThat(lines).contains("_cI;CA1_CH;6;6;CA1_CHP,CA1_CHR,CA1_ICH,CA1_CHV,CA1_CHI,CA1_CHPW,", "_c_fu;CA1_ICH;4;4;CA1_ICH,CA1_DCH,CA1_VDP,CA1_VDR,")
@@ -161,7 +161,7 @@ class EmtpVoltageSourceConverterTest {
      * at the order whatever its current; its ZnO absorber across it, its first segment from 1e-3 pu; the fault's switch and resistance. */
     @Test
     void writesAHybridBreakerOpenedThroughADcFault(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench("vsc-three-terminal-dc-breaker"), tempDir,
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench("vsc-three-terminal-dc-breaker"), tempDir,
                 new EmtpSimulationSettings(20.0e-6, 0.2, FREQUENCY), List.of(new DcFault("FDC", "DC2L", 10.0, 0.1, 1.0),
                         DcSwitchOperation.opening("DCB", 0.103))), StandardCharsets.ISO_8859_1);
 
@@ -175,7 +175,7 @@ class EmtpVoltageSourceConverterTest {
      * never opening, beside the first. */
     @Test
     void writesAHybridBreakerReclosed(@TempDir Path tempDir) throws IOException {
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(bench("vsc-three-terminal-dc-breaker"), tempDir,
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(bench("vsc-three-terminal-dc-breaker"), tempDir,
                 new EmtpSimulationSettings(20.0e-6, 0.3, FREQUENCY), List.of(new DcFault("FDC", "DC2L", 10.0, 0.1, 0.15),
                         DcSwitchOperation.opening("DCB", 0.103), new DcSwitchOperation("DCB", 0.2, BreakerAction.CLOSE))), StandardCharsets.ISO_8859_1);
 
@@ -204,7 +204,7 @@ class EmtpVoltageSourceConverterTest {
         network.getVoltageSourceConverters().forEach(c -> c.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.0, 0.0)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/dc-fault-dc3p-solid-0.3-0.5-breaker-dcb-0.302-reclose-0.6-t3-open-0.36.xml"));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "dc-breaker-reclose"), new EmtpSimulationSettings(20.0e-6, runEnd,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "dc-breaker-reclose"), new EmtpSimulationSettings(20.0e-6, runEnd,
                 FREQUENCY), events), EmtpSettings.defaults()).output();
         Network withoutVsc3 = ExampleNetworks.readVscBench("vsc-three-terminal-dc-breaker-mmc", EmtExtensionsXmlReader::readNetwork);
         withoutVsc3.getVoltageSourceConverter("VSC3").getTerminal1().disconnect();
@@ -254,7 +254,7 @@ class EmtpVoltageSourceConverterTest {
         network.getVoltageSourceConverters().forEach(c -> c.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.3, 0.0)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/dc-fault-dc2m-solid-0.3-0.5-breakers-dcb-dcb3-0.302-reclose-0.6.xml"));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "meshed-reclose"), new EmtpSimulationSettings(20.0e-6, runEnd,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "meshed-reclose"), new EmtpSimulationSettings(20.0e-6, runEnd,
                 FREQUENCY), events), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         for (int index = 1; index <= 3; index++) {
@@ -290,7 +290,7 @@ class EmtpVoltageSourceConverterTest {
     void theMonopoleRunsOnItsLoadFlow() {
         Network network = bench();
         EmtpSimulationSettings settings = new EmtpSimulationSettings(20.0e-6, 0.5, FREQUENCY);
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "vsc-monopole-2"), settings), EmtpSettings.defaults()).output();
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "vsc-monopole-2"), settings), EmtpSettings.defaults()).output();
         double[] last = {0.48, 0.5};
         SoftAssertions softly = new SoftAssertions();
         for (Bus bus : network.getBusBreakerView().getBuses()) {
@@ -333,7 +333,7 @@ class EmtpVoltageSourceConverterTest {
     @ValueSource(strings = {"vsc-symmetric-monopole-infinite-buses", "vsc-symmetric-monopole-mmc"})
     @Tag("emtp")
     void aSymmetricMonopoleShiftsToEarthThroughAPoleToEarthFault(String name) {
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(bench(name), Path.of("target", "emtp", name + "-dc-fault"),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(bench(name), Path.of("target", "emtp", name + "-dc-fault"),
                 new EmtpSimulationSettings(20.0e-6, 1.0, FREQUENCY), List.of(new DcFault("F", "DC2P", 0.0, 0.3, 10.0))), EmtpSettings.defaults()).output();
         double dc2p = output.mean(EmtpVoltageSourceConverters.dcVoltageScope("DC2P"), 0.5, 1.0);
         double dc1n = output.mean(EmtpVoltageSourceConverters.dcVoltageScope("DC1N"), 0.5, 1.0);
@@ -349,7 +349,7 @@ class EmtpVoltageSourceConverterTest {
     @Test
     void writesASymmetricMonopolesBlockedMmcBehindDiodesOnBothSides(@TempDir Path tempDir) throws IOException {
         Network network = bench("vsc-symmetric-monopole-mmc");
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 1.0, FREQUENCY),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(20.0e-6, 1.0, FREQUENCY),
                 List.of(new ConverterBlocking("VSC2", 0.3))), StandardCharsets.ISO_8859_1);
         String ret = EmtpVoltageSourceConverters.dcNode(network.getVoltageSourceConverter("VSC2").getDcTerminal2().getDcNode());
         assertThat(lines).contains("_RLC;VSC2_CDC1;2;2;VSC2_CQ,VSC2_MID,", "_RLC;VSC2_CDC2;2;2;VSC2_MID,VSC2_CE,", "_RLC;VSC2_TR;2;2;VSC2_DCR,VSC2_CE,",
@@ -366,9 +366,9 @@ class EmtpVoltageSourceConverterTest {
     void refusesABlockableConverterWhoseAcSideIsEarthed(@TempDir Path tempDir) throws IOException {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(20.0e-6, 1.0, FREQUENCY);
         List<EmtEvent> blocking = List.of(new ConverterBlocking("VSC2", 0.3));
-        assertThatThrownBy(() -> EmtpNetlistWriter.write(bench(), tempDir.resolve("earthed"), settings, blocking))
+        assertThatThrownBy(() -> EmtpNetlists.write(bench(), tempDir.resolve("earthed"), settings, blocking))
                 .isInstanceOf(PowsyblException.class).hasMessageContaining("VSC2");
-        assertThat(EmtpNetlistWriter.write(bench("vsc-monopole-infinite-buses-2-transformers"), tempDir.resolve("isolated"), settings, blocking))
+        assertThat(EmtpNetlists.write(bench("vsc-monopole-infinite-buses-2-transformers"), tempDir.resolve("isolated"), settings, blocking))
                 .isRegularFile();
     }
 
@@ -386,7 +386,7 @@ class EmtpVoltageSourceConverterTest {
     @Tag("emtp")
     void aSymmetricMonopolesMmcBlockedAndDeblocked() {
         double runEnd = 1.0;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(bench("vsc-symmetric-monopole-mmc"), Path.of("target", "emtp", "mmc-symmetric-blocked"),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(bench("vsc-symmetric-monopole-mmc"), Path.of("target", "emtp", "mmc-symmetric-blocked"),
                 new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY), List.of(new ConverterBlocking("VSC2", 0.3), new ConverterDeblocking("VSC2", 0.5))),
                 EmtpSettings.defaults()).output();
         double blocked = output.mean("control:VSC2_P", 0.34, 0.5);
@@ -423,7 +423,7 @@ class EmtpVoltageSourceConverterTest {
         Network network = ExampleNetworks.readVscBench("vsc-symmetric-monopole-mmc", EmtExtensionsXmlReader::readNetwork);
         network.getVoltageSourceConverters().forEach(c -> c.addExtension(VscProtectionModel.class, new OvercurrentProtection(2.0, 0.0)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "mmc-symmetric-pole-to-pole"),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "mmc-symmetric-pole-to-pole"),
                 new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY), List.of(new DcFault("F", "DC2P", 0.0, fault, 10.0, "DC2N"))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         String[] ids = {"VSC1", "VSC2"};
@@ -579,7 +579,7 @@ class EmtpVoltageSourceConverterTest {
         vsc3.addExtension(VscControlModel.class, GridFollowingControl.of(vsc3).withFaultRideThrough(new FaultRideThrough(0.9, 2.0, 2.0)));
         EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/dc-faults-dc3p-solid-0.3-1.2-1.9-breaker-dcb-0.302-t3-open-0.36-close-0.55.xml"));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "station-restart"), new EmtpSimulationSettings(20.0e-6, runEnd,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "station-restart"), new EmtpSimulationSettings(20.0e-6, runEnd,
                 FREQUENCY), events), EmtpSettings.defaults()).output();
         String run = "control:VSC3_RUN";
         double firstTrip = output.firstTimeBelow(run, 0.5, 0.1);
@@ -712,7 +712,7 @@ class EmtpVoltageSourceConverterTest {
     /** {@code network}'s VSC2 blocked at 0.3 s and deblocked at 0.5 s, run 2.5 s, kept in {@code target/emtp/<name>}. */
     private static EmtpOutput gridFormingDeblocked(Network network, String name) {
         List<EmtEvent> events = EmtEventsXml.read(ExampleNetworks.resource("/events/converter-blocking-vsc2-0.3-deblock-0.5.xml"));
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, 2.5, FREQUENCY),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, 2.5, FREQUENCY),
                 events), EmtpSettings.defaults()).output();
         System.out.printf(Locale.ROOT, "%s: speed %.5f blocked (last 50 ms), bus %.3f pu blocked; VSC2 P %.4f before, %.4f first 20 ms, crest %.4f, Q crest %.3f,"
                 + " %.2e back; VSC1 %.2e back, its DC voltage %.2e%n", name, output.mean("control:VSC2_GW", 0.45, 0.5), output.mean("control:VSC2_VAC", 0.4, 0.5),
@@ -744,7 +744,7 @@ class EmtpVoltageSourceConverterTest {
         for (String transformer : List.of("T1", "T2", "T3")) {
             events.add(new BranchOperation(transformer, TwoSides.ONE, 0.36, BreakerAction.OPEN, FaultClearing.AT_CURRENT_ZERO));
         }
-        return EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, 1.2, FREQUENCY), events),
+        return EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(20.0e-6, 1.2, FREQUENCY), events),
                 EmtpSettings.defaults()).output();
     }
 
@@ -775,7 +775,7 @@ class EmtpVoltageSourceConverterTest {
     private static void blockedInTurnAndFedThroughTheBridges(Network network, String name, double[] atp, double shortCircuitTolerance) {
         double fault = 0.3;
         double runEnd = 1.4;
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name),
                 new EmtpSimulationSettings(20.0e-6, runEnd, FREQUENCY), List.of(new DcFault("FDC", "DC3P", 0.0, fault, 10.0))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         String[] ids = {"VSC1", "VSC2", "VSC3"};

@@ -119,7 +119,7 @@ class PscadProCigreDcs2BlackBoxTest {
     }
 
     private static PscadOutput run(Network network, Path directory, PscadSimulationSettings settings, List<? extends EmtEvent> events) {
-        return PscadProSimulation.run(ExampleNetworks.withLoadFlow(network), directory, settings, events, PscadProSettings.defaults()).output();
+        return PscadProRuns.run(ExampleNetworks.withLoadFlow(network), directory, settings, events, PscadProSettings.defaults()).output();
     }
 
     /** CIGRE DCS2 from its flat files, CME1 and CMF1 typed ({@code ""}), as {@code gfm_vsc.dll} ({@code "full"}) or as {@code

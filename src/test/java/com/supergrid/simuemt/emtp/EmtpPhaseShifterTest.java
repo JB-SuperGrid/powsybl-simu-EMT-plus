@@ -59,7 +59,7 @@ class EmtpPhaseShifterTest {
     void writesTheCouplingAsNineIdealUnits(@TempDir Path tempDir) throws IOException {
         Network network = ideal(ExampleNetworks.createThreeBusNetworkWithPurePhaseShiftingTransformer());
         TwoWindingsTransformer transformer = network.getTwoWindingsTransformer("T2_3");
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
 
         assertThat(lines.stream().filter(l -> l.startsWith("_Tr0;PST2_3_"))).hasSize(9);
         // Output a's chain: input a's unit first, its secondary from earth to the chain's first node, at rho k1.
@@ -124,7 +124,7 @@ class EmtpPhaseShifterTest {
     }
 
     private static void assertEveryBus(Network network, String name, double bound, boolean theT) {
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "phase-shifter-" + name.replaceAll("[^A-Za-z0-9]+", "-")),
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "phase-shifter-" + name.replaceAll("[^A-Za-z0-9]+", "-")),
                 SETTINGS), EmtpSettings.defaults());
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
         EmtpOutput output = run.output();

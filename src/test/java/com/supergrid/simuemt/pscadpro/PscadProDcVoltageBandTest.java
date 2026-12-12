@@ -263,7 +263,7 @@ class PscadProDcVoltageBandTest {
         PscadSimulationSettings base = PscadProCases.CONVERTERS_ON_TIME_STEP;
         PscadSimulationSettings settings = new PscadSimulationSettings(base.timeStepSeconds(), SHIFT + atpRunEnd, base.nominalFrequencyHz(), base.edition(),
                 base.switching());
-        return PscadProSimulation.run(ExampleNetworks.withLoadFlow(network), tempDir, settings, events, PscadProSettings.defaults()).output();
+        return PscadProRuns.run(ExampleNetworks.withLoadFlow(network), tempDir, settings, events, PscadProSettings.defaults()).output();
     }
 
     /** {@code id} blocked at {@code atp} - ATP's, or EMTP's -, its running flag's fall 2 s on, within {@code tolerance}. */

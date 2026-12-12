@@ -262,7 +262,8 @@ class EmtpExampleCoverageTest {
                 SETTINGS)).hasMessageContaining("is neither an infinite bus nor a synchronous machine");
         assertThatThrownBy(() -> EmtpNetlistWriter.write(ready(example("vsc-monopole-infinite-buses-2-described-transformers")),
                 tempDir.resolve("described"), SETTINGS)).as("the input network, its converters describing their transformers")
-                .hasMessageContaining("its transformer is described by the converter");
+                .hasMessageContaining("the intermediate network completes the converters [VSC1, VSC2]")
+                .hasMessageContaining("write it from its intermediate network (load flow 2)");
     }
 
     /** {@code action} on {@code network}'s intermediate network, as the pipeline writes its exports - the network itself when nothing
@@ -316,7 +317,7 @@ class EmtpExampleCoverageTest {
 
     /** {@code network}, example {@code name}'s or its intermediate network, run and held to its load flow. */
     private static void runsOnItsLoadFlow(String name, Network network) {
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, directory(name),
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, directory(name),
                 SETTINGS), EmtpSettings.defaults());
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
         ElectricalNodes nodes = ElectricalNodes.of(network);

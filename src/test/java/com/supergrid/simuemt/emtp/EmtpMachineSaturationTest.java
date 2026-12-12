@@ -39,7 +39,7 @@ class EmtpMachineSaturationTest {
     @Test
     void writesTheOpenCircuitCharacteristic(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.createTwoBusNetworkWithSaturatedMachine();
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("S=0 1 1 1 1 0 16 0,");
         MachineSaturation saturation = new MachineSaturation(ExampleNetworks.SATURATION_FACTOR_10, ExampleNetworks.SATURATION_FACTOR_12);
@@ -76,7 +76,7 @@ class EmtpMachineSaturationTest {
     @Tag("emtp")
     void aSaturatedMachineRunsAsXycesDoes() {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithSaturatedMachine());
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "saturation-fault"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "saturation-fault"), new EmtpSimulationSettings(TIME_STEP,
                 4.0, FREQUENCY), EmtEventsXml.read(ExampleNetworks.resource("/events/fault-b2-a-2.5-2.6-at-order.xml"))), EmtpSettings.defaults()).output();
         double[][] xyce = {{2.4, network.getBusBreakerView().getBus("B1").getV() * Math.sqrt(2.0 / 3.0), 1.0e-4}, {2.52, 34.2499, 0.007},
             {2.65, 307.3670, 0.012}, {3.0, 327.3870, 1.5e-3}, {3.8, 326.1114, 5.0e-4}};
@@ -91,7 +91,7 @@ class EmtpMachineSaturationTest {
 
     /** The field voltage's mean over the bench's last 20 ms, run 3 s. */
     private static double field(Network bench, String name) {
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(ExampleNetworks.withLoadFlow(bench), Path.of("target", "emtp", "saturation-" + name),
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(bench), Path.of("target", "emtp", "saturation-" + name),
                 new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY)), EmtpSettings.defaults()).output();
         return output.mean("control:GEN_EFV", 2.9, 2.92);
     }

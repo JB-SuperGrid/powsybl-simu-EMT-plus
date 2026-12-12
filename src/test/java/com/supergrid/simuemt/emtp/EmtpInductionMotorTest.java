@@ -46,7 +46,7 @@ class EmtpInductionMotorTest {
     void writesAnInductionMotorAndItsLoadTorque(@TempDir Path tempDir) throws IOException {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithInfiniteBusAndFanMotor());
         InductionMotorOperatingPoint point = operatingPoint(network);
-        List<String> lines = Files.readAllLines(EmtpNetlistWriter.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY)),
                 StandardCharsets.ISO_8859_1);
         assertThat(lines).contains("_ASM;LOADa;8;4;B2a,LOAD_N,LOAD_Tm_1,LOAD_Omega_1,", "I=2," + EmtpNetlistWriter.number(100.0 * point.slip()) + ",0,",
                 "_c_fu;LOAD_TLF;2;2;LOAD_Tm_1,LOAD_Omega_1,").noneMatch(l -> l.startsWith("_RLC;LOAD_Ra;"));
@@ -77,7 +77,7 @@ class EmtpInductionMotorTest {
         Network network = ExampleNetworks.withLoadFlow(fan ? ExampleNetworks.createTwoBusNetworkWithInfiniteBusAndFanMotor()
                 : ExampleNetworks.createTwoBusNetworkWithInfiniteBusAndDampedMotor());
         double[] atp = fan ? new double[] {0.955847, 0.960293} : new double[] {0.956051, 0.960585};
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", bench), new EmtpSimulationSettings(TIME_STEP, RUN_END,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", bench), new EmtpSimulationSettings(TIME_STEP, RUN_END,
                 FREQUENCY), List.of(new BusFault("F", "B2", 'A', FAULT, CLEARED))), EmtpSettings.defaults()).output();
         InductionMotorModel model = (InductionMotorModel) network.getLoad("LOAD").getExtension(LoadModel.class);
         double synchronous = 2.0 * Math.PI * FREQUENCY * 2.0 / model.getNumberOfPoles();
@@ -116,7 +116,7 @@ class EmtpInductionMotorTest {
         double fault = 0.3;
         double runEnd = 0.8;
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithInfiniteBusAndFanMotor());
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "motor-fan-three-phase"), new EmtpSimulationSettings(TIME_STEP,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "motor-fan-three-phase"), new EmtpSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY), List.of(new BusFault("FA", "B2", 'A', fault, 0.4), new BusFault("FB", "B2", 'B', fault, 0.4), new BusFault("FC", "B2", 'C', fault, 0.4))),
                 EmtpSettings.defaults()).output();
         InductionMotorOperatingPoint point = operatingPoint(network);

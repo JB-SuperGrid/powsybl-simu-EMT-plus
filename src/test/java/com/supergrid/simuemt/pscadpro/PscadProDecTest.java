@@ -100,7 +100,7 @@ class PscadProDecTest {
         boolean boost = "dec2a".equals(bench);
         Network network = ExampleNetworks.withLoadFlow(boost ? ExampleNetworks.createTwoBusNetworkWithDec2A() : ExampleNetworks.createTwoBusNetworkWithDec3A());
         PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, 6.0, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
-        PscadOutput run = PscadProSimulation.run(network, Files.createDirectories(Path.of("target", "dec", bench + "-from-rest")), settings,
+        PscadOutput run = PscadProRuns.run(network, Files.createDirectories(Path.of("target", "dec", bench + "-from-rest")), settings,
                 events(boost ? "excitation-boost-gen-3.0" : "fault-b2-abc-2.5-2.6"), PscadProSettings.defaults()).output();
 
         SoftAssertions softly = new SoftAssertions();
@@ -143,7 +143,7 @@ class PscadProDecTest {
 
     private static PscadOutput run(Network network, String bench, String events) throws IOException {
         Path workDir = Files.createDirectories(Path.of("target", "dec", bench));
-        return PscadProSimulation.runFromSteadyState(ExampleNetworks.withLoadFlow(network), workDir, SETTINGS, events(events), PscadProSettings.defaults()).output();
+        return PscadProRuns.runFromSteadyState(ExampleNetworks.withLoadFlow(network), workDir, SETTINGS, events(events), PscadProSettings.defaults()).output();
     }
 
     private static List<EmtEvent> events(String name) {

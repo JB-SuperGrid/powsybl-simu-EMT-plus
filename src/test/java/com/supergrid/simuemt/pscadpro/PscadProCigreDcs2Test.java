@@ -193,7 +193,7 @@ class PscadProCigreDcs2Test {
         if (!Double.isNaN(runEnd)) {
             settings = new PscadSimulationSettings(settings.timeStepSeconds(), runEnd, settings.nominalFrequencyHz(), settings.edition(), settings.switching());
         }
-        PscadProSimulation.PscadProRun run = PscadProSimulation.run(network, tempDir, settings, scenario.events(), PscadProSettings.defaults());
+        PscadProSimulation.PscadProRun run = PscadProRuns.run(network, tempDir, settings, scenario.events(), PscadProSettings.defaults());
         return new Run(network, scenario.events(), run.output());
     }
 

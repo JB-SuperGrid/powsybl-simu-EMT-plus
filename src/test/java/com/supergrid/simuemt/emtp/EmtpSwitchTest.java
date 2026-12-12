@@ -12,6 +12,7 @@ import com.powsybl.simuemt.pscad.PscadEdition;
 import com.powsybl.simuemt.pscad.PscadSimulationSettings;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
+import com.supergrid.simuemt.pscadpro.PscadProRuns;
 import com.supergrid.simuemt.pscadpro.PscadProSettings;
 import com.supergrid.simuemt.pscadpro.PscadProSimulation;
 import org.assertj.core.api.SoftAssertions;
@@ -68,7 +69,7 @@ class EmtpSwitchTest {
     void anOpenedSwitchCutsOffTheLoadBehindIt() {
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithRealSwitch());
         double crest = 400.0e3 * Math.sqrt(2.0 / 3.0);
-        EmtpOutput output = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "switch-opened"), new EmtpSimulationSettings(TIME_STEP, 0.5,
+        EmtpOutput output = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "switch-opened"), new EmtpSimulationSettings(TIME_STEP, 0.5,
                 FREQUENCY), List.of(SwitchOperation.opening("SW", 0.2))), EmtpSettings.defaults()).output();
         SoftAssertions softly = new SoftAssertions();
         double before = output.fundamentalPhasor(EmtpNetlistWriter.voltageScope("B2B", 'A'), FREQUENCY, 0.2 - WINDOW, 0.2).magnitude() / crest;
@@ -98,9 +99,9 @@ class EmtpSwitchTest {
         String name = "switch-energizing";
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithDeadFeederBehindOpenSwitch());
         List<EmtEvent> events = List.of(SwitchOperation.closing("SW", closing));
-        EmtpOutput emtp = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY),
+        EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", name), new EmtpSimulationSettings(TIME_STEP, runEnd, FREQUENCY),
                 events), EmtpSettings.defaults()).output();
-        PscadProSimulation.PscadProRun run = PscadProSimulation.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
+        PscadProSimulation.PscadProRun run = PscadProRuns.runFromSteadyState(network, Path.of("target", "pscad", name), new PscadSimulationSettings(TIME_STEP,
                 runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.INTERPOLATED), events, PscadProSettings.defaults());
         double crest = 400.0e3 * Math.sqrt(2.0 / 3.0);
         SoftAssertions softly = new SoftAssertions();
@@ -122,6 +123,6 @@ class EmtpSwitchTest {
     }
 
     private static List<String> lines(Network network, Path directory, List<? extends EmtEvent> events) throws IOException {
-        return Files.readAllLines(EmtpNetlistWriter.write(network, directory, new EmtpSimulationSettings(TIME_STEP, 0.5, FREQUENCY), events), StandardCharsets.ISO_8859_1);
+        return Files.readAllLines(EmtpNetlists.write(network, directory, new EmtpSimulationSettings(TIME_STEP, 0.5, FREQUENCY), events), StandardCharsets.ISO_8859_1);
     }
 }

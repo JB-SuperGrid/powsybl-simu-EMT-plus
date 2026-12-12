@@ -50,7 +50,7 @@ class EmtpThreeWindingsTransformerTest {
 
     @Test
     void writesEachPhaseAsAtpsThreeWindingUnit(@TempDir Path tempDir) throws IOException {
-        Map<String, String[]> devices = devices(EmtpNetlistWriter.write(bench("plain"), tempDir, SETTINGS));
+        Map<String, String[]> devices = devices(EmtpNetlists.write(bench("plain"), tempDir, SETTINGS));
 
         // ATP, phase A: winding 1 from B2A, 1 ohm and 31.8309886183791 mH at 400 kV; winding 2 to B3A, .041328125 ohm and
         // 1.31551507649395 mH at 115 kV; winding 3 to B4A, .0005 ohm and .01591549430919 mH at 20 kV.
@@ -69,7 +69,7 @@ class EmtpThreeWindingsTransformerTest {
 
     @Test
     void writesTheMagnetizingBranchAndTheTapAtpsDeckHas(@TempDir Path tempDir) throws IOException {
-        Map<String, String[]> devices = devices(EmtpNetlistWriter.write(bench("magnetized and tapped"), tempDir, SETTINGS));
+        Map<String, String[]> devices = devices(EmtpNetlists.write(bench("magnetized and tapped"), tempDir, SETTINGS));
 
         // ATP: winding 2 .034155475206612 ohm and 1.08720254255698 mH at 104.545454545455 kV; 500 kohm of core loss and 1.95959 A at
         // 1039.6 Wb-turn on winding 1.
@@ -91,7 +91,7 @@ class EmtpThreeWindingsTransformerTest {
     @Tag("emtp")
     void everyBusOnTheLoadFlow(String variant) {
         Network network = bench(variant);
-        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlistWriter.write(network, Path.of("target", "emtp", "three-winding-" + variant.replace(' ', '-')),
+        EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, Path.of("target", "emtp", "three-winding-" + variant.replace(' ', '-')),
                 SETTINGS), EmtpSettings.defaults());
 
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
