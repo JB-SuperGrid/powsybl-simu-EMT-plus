@@ -158,8 +158,18 @@ final class EmtpGridFormingControls {
         String eps2 = number(MEASUREMENT_EPS * MEASUREMENT_EPS);
         devices.add(function(radial, radial, List.of(dError, qError, dLast, qLast), 0.0,
                 "(u[1]*u[3]+u[2]*u[4])/(0.5*(" + squared + "+" + eps2 + "+ABS(" + squared + "-" + eps2 + ")))"));
-        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(onCircle, dError, radial, dLast, dRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
-        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(onCircle, qError, radial, qLast, qRaw), 0.0, "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]"));
+        // Past the circle, the state pulled back onto it on the rate's gain ws / Xv, as upstream's (its acbb849a, gfm_vsc and gfm_converter
+        // 1.5.0): a numerical aid, nought in continuous time, where the state does not leave the circle - a step reaching it carries the
+        // state past it, which the tangential part keeps.
+        String pull = id + "_GXPK";
+        String lastMagnitude = "SQRT(u[1]*u[1]+u[2]*u[2])";
+        String excess = lastMagnitude + "-(" + number(maxCurrent) + ")";
+        devices.add(function(pull, pull, List.of(dLast, qLast), 0.0, "-(" + number(rate) + ")*0.5*(" + excess + "+ABS(" + excess + "))/(0.5*("
+                + lastMagnitude + "+" + number(MEASUREMENT_EPS) + "+ABS(" + lastMagnitude + "-" + number(MEASUREMENT_EPS) + ")))"));
+        devices.add(function(id + "_GXDR", id + "_GXDR", List.of(onCircle, dError, radial, dLast, dRaw, pull), 0.0,
+                "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]+u[6]*u[4]"));
+        devices.add(function(id + "_GXQR", id + "_GXQR", List.of(onCircle, qError, radial, qLast, qRaw, pull), 0.0,
+                "u[1]*(u[2]-u[3]*u[4])+(1-u[1])*u[5]+u[6]*u[4]"));
         devices.add(integrator(dState, dState, id + "_GXDR", 1.0, -id0));
         devices.add(integrator(qState, qState, id + "_GXQR", 1.0, -iq0));
         String magnitude = "SQRT(u[1]*u[1]+u[2]*u[2])";
