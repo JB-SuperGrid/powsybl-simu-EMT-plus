@@ -412,7 +412,7 @@ final class EmtpGridFormingControls {
     }
 
     /** {@code input} a step back ({@code _c_dlydis}, one step), {@code history} before the first. */
-    private static EmtpSynchronousMachines.Device lastStep(String name, String input, double history) {
+    static EmtpSynchronousMachines.Device lastStep(String name, String input, double history) {
         return new EmtpSynchronousMachines.Device("_c_dlydis", List.of("_c_dlydis;" + name + ";2;2;" + name + "," + input + ",", number(history) + ",1,S1,"));
     }
 }

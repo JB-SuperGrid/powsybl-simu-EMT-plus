@@ -567,6 +567,8 @@ class EmtpVoltageSourceConverterTest {
      * <p>Run 2026-11-15, ATP's to the step: VSC3 blocked at 0.3002, 1.2003 and 1.9003 s, restarted at 0.5746 s - its DC voltage up at
      * 0.5546 s - and 1.3003 s; its DC current's crest 3.67 pu at the first restart (ATP 3.7); its section at 1.0280 and 1.0281 pu running,
      * 0.723 blocked for good; its power -5e-4 and -1.2e-3 pu.
+     * Since the restart reads its DC voltage raw (upstream's aba09df0, run 2026-12-14): restarted at 0.5735 s, 1.1 ms earlier, its
+     * typed control's measurement lag - 20 ms after {@code VSC3_RVU}, the restart's own reading, rose.
      */
     @Test
     @Tag("emtp")
@@ -588,6 +590,8 @@ class EmtpVoltageSourceConverterTest {
         double secondRestart = output.firstTimeAbove(run, 0.5, secondTrip);
         double thirdTrip = output.firstTimeBelow(run, 0.5, secondRestart);
         double voltageUp = output.firstTimeAbove("control:VSC3_VDC", 0.5, 0.5);
+        // The restart's own reading, the DC voltage raw (upstream's aba09df0): above the threshold a measurement lag before VSC3_VDC.
+        double rawUp = output.firstTimeAbove("control:VSC3_RVU", 0.5, 0.5);
         System.out.printf(Locale.ROOT, "VSC3 blocked %.4f s, voltage up %.4f s, restarted %.4f s, blocked %.4f s, restarted %.4f s, blocked %.4f s; DC voltage %.3f"
                 + " blocked for good, %.4f and %.4f running, power %.4f and %.4f; DC current's crest %.2f pu%n", firstTrip, voltageUp, firstRestart, secondTrip,
                 secondRestart, thirdTrip, output.mean("control:VSC3_VDC", 2.0, runEnd), output.mean("control:VSC3_VDC", 1.0, 1.2), output.mean("control:VSC3_VDC", 1.7, 1.9),
@@ -595,7 +599,7 @@ class EmtpVoltageSourceConverterTest {
         SoftAssertions softly = new SoftAssertions();
         softly.assertThat(firstTrip).as("VSC3 blocked by its protection at, s: the first fault").isBetween(0.3, 0.301);
         softly.assertThat(voltageUp).as("VSC3's DC voltage above the threshold at, s: T3 reclosed").isBetween(0.55, 0.56);
-        softly.assertThat(firstRestart - voltageUp).as("VSC3's first restart after its DC voltage rose, s: the hold time").isCloseTo(0.02, within(2.0e-4));
+        softly.assertThat(firstRestart - rawUp).as("VSC3's first restart after its DC voltage rose, s: the hold time").isCloseTo(0.02, within(2.0e-4));
         softly.assertThat(secondTrip).as("VSC3 blocked again at, s: the second fault").isBetween(1.2, 1.201);
         softly.assertThat(output.mean("control:VSC3_VDC", 1.26, 1.3)).as("VSC3's DC voltage before its second restart, pu").isBetween(0.7, 0.8);
         softly.assertThat(secondRestart - secondTrip).as("VSC3's second restart after its trip, s: the minimum blocked time").isCloseTo(0.1, within(2.0e-4));
