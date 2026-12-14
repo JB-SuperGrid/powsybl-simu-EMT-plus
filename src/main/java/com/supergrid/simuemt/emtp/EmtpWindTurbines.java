@@ -202,7 +202,9 @@ final class EmtpWindTurbines {
             f("XIR", List.of(vq, n("XI")), 0.0, rate + "*(1-" + step("u[2]-(" + number(pll.frequencyMax() - 1.0) + ")") + "*" + step(rate) + "-"
                     + step("(" + number(pll.frequencyMin() - 1.0) + ")-u[2]") + "*" + step("-" + rate) + ")");
             integral("XI", n("XIR"), 0.0);
-            f("WD", List.of(vq, n("XI")), 0.0, "(" + number(omega * pll.proportionalGain()) + ")*u[1]+(" + number(omega) + ")*u[2]");
+            // Its frequency deviation, Kp vq plus its integral, bounded too, as upstream's (its df6bfb64, Wt4bModel.Pll).
+            f("WD", List.of(vq, n("XI")), 0.0, "(" + number(omega) + ")*" + clamp("(" + number(pll.proportionalGain()) + ")*u[1]+u[2]",
+                    "(" + number(pll.frequencyMin() - 1.0) + ")", "(" + number(pll.frequencyMax() - 1.0) + ")"));
             integral("TI", n("WD"), 0.0);
             f("TH", List.of(n("TI")), theta0, "(" + number(theta0) + ")+(" + number(omega) + ")*t+u[1]");
 

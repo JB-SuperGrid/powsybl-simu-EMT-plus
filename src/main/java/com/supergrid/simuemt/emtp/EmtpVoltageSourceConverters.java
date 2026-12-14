@@ -976,7 +976,7 @@ final class EmtpVoltageSourceConverters {
 
     /**
      * An {@link AutomaticRestart}'s ladder, as ATP's, a stage per attempt: tripped - by its protection, or after the stage before's restart
-     * - and not yet restarted, the stage counts how long it has been blocked and how long its DC voltage, as its controls measure it, has
+     * - and not yet restarted, the stage counts how long it has been blocked and how long its DC voltage, raw, has
      * stood above its threshold on end - that count bled away, {@link NumericalAids#RESTART_RESET_TIME_CONSTANT_SECONDS}, while it is
      * below -; past both times it restarts, latched, its protection re-armed. Returns the running flag the ladder leaves, {@code <id>_R<n>}:
      * the protection's flag, plus each stage's restart times its re-armed protection's. The first restart is the deblocked flag {@code
@@ -987,15 +987,16 @@ final class EmtpVoltageSourceConverters {
                                            OvercurrentProtection protection, AveragedVscInitialState initial, EmtpSimulationSettings settings) {
         AutomaticRestart restart = protection.getAutomaticRestart().orElseThrow();
         String up = id + "_RVU";
-        List<String> upInputs = new ArrayList<>(List.of(id + "_VDC"));
-        String upExpression = step("u[1]-" + number(restart.dcVoltageThreshold()));
+        // Above its threshold on the DC voltage raw, the host's protection's whatever controls the converter, as upstream's (its aba09df0):
+        // read through a typed control's measurement lag, a black box's station - read raw, its control's filter its own - restarted a lag
+        // apart.
+        double base = initial.dcNominalVoltage() * 1.0e3;
+        List<String> upInputs = new ArrayList<>(List.of(id + "_VDP", id + "_VDR"));
+        String upExpression = step("(u[1]-u[2])/" + number(base) + "-" + number(restart.dcVoltageThreshold()));
         if (hasBand(protection)) {
             // Within its band too, on the raw voltage it trips on; a blocked MMC's capacitor, behind its diode, within it by a margin - restarted
             // on its terminal alone, the capacitor still charged at the limit it tripped on sets the terminal back out at once.
-            double base = initial.dcNominalVoltage() * 1.0e3;
-            upInputs.add(id + "_VDP");
-            upInputs.add(id + "_VDR");
-            upExpression += withinBand(protection, "(u[2]-u[3])", base, 0.0);
+            upExpression += withinBand(protection, "(u[1]-u[2])", base, 0.0);
             if (((AveragedConverterModel) VoltageSourceConverterModels.of(converter)).blocksCapacitorDischarge()) {
                 boolean midpoint = converter.getExtension(DcEarthingModel.class) instanceof DcMidpointEarthing;
                 String plate = id + "_VCQ";
@@ -1008,10 +1009,11 @@ final class EmtpVoltageSourceConverters {
                 }
                 upInputs.add(plate);
                 upInputs.add(returnPlate);
-                upExpression += withinBand(protection, "(u[4]-u[5])", base, AutomaticRestart.CAPACITOR_BAND_MARGIN_PU);
+                upExpression += withinBand(protection, "(u[3]-u[4])", base, AutomaticRestart.CAPACITOR_BAND_MARGIN_PU);
             }
         }
-        devices.add(function(up, up, upInputs, 1.0, upExpression));
+        // Recorded: when the voltage the restart reads stood above its threshold.
+        devices.add(scoped(function(up, up, upInputs, 1.0, upExpression)));
         String bleed = number(1.0 / NumericalAids.RESTART_RESET_TIME_CONSTANT_SECONDS);
         String rate = number(2.0 / settings.timeStepSeconds());
         String previousFlag = id + "_PTF";
@@ -1022,7 +1024,11 @@ final class EmtpVoltageSourceConverters {
             List<String> trippedInputs = previousRestart == null ? List.of(previousFlag) : List.of(previousFlag, previousRestart);
             String tripped = previousRestart == null ? "(1-u[1])" : "u[2]*(1-u[1])";
             devices.add(function(prefix + "T", prefix + "T", trippedInputs, 0.0, tripped));
-            devices.add(function(prefix + "B", prefix + "B", List.of(prefix + "T", prefix + "D"), 0.0, "u[1]*(1-u[2])"));
+            // Blocked on the restart a step back: read in the step, the loop blocked - hold time - restart - blocked, solved within it, could
+            // settle with the stage neither blocked nor restarted, its hold time frozen a hair short of its threshold - InterOPERA's DC
+            // fault on cable #2's middle, CNWP never restarted, once the restart read its DC voltage raw.
+            devices.add(EmtpGridFormingControls.lastStep(prefix + "DZ", prefix + "D", 0.0));
+            devices.add(function(prefix + "B", prefix + "B", List.of(prefix + "T", prefix + "DZ"), 0.0, "u[1]*(1-u[2])"));
             devices.add(integrator(prefix + "S", prefix + "S", prefix + "B", 1.0, 0.0));
             devices.add(function(prefix + "HR", prefix + "HR", List.of(prefix + "B", up, prefix + "H"), 0.0, "u[1]*u[2]-(1-u[2])*u[3]*" + bleed));
             devices.add(integrator(prefix + "H", prefix + "H", prefix + "HR", 1.0, 0.0));
