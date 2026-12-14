@@ -1346,9 +1346,15 @@ final class EmtpVoltageSourceConverters {
         String recovering = EmtpGridFormingControls.limitedIntegrator(devices, id + "_RCV", latchInputs,
                 "(" + number(2.0 / timeStepSeconds) + ")*(" + set + "-(1-" + set + ")*" + caught + ")", "0", "1", 0.0);
         // While the ride-through acts, the power its d axis's command delivers, the measured voltage times the command after its limit.
+        // The ramp away from zero only, as upstream's: never holding the reference's way back to zero, which the droop needs at once on a
+        // DC section the converter holds alone.
+        // After the ride-through: the ramp while it recovers, the tracking alone once not.
+        String afterRideThrough = id + "_PRMP";
+        devices.add(function(afterRideThrough, afterRideThrough, List.of(pref, toward, recovering), 0.0, "u[3]*(" + step("u[1]") + "*0.5*(u[2]+" + rate
+                + "-ABS(u[2]-" + rate + "))+(1-" + step("u[1]") + ")*0.5*(u[2]-" + rate + "+ABS(u[2]+" + rate + ")))+(1-u[3])*u[2]"));
         String prefRate = id + "_PREFR";
-        devices.add(function(prefRate, prefRate, List.of(id + "_FRT", vac, id + "_IDLIM", pref, toward, recovering), 0.0,
-                "u[1]*(" + number(trackingGain) + ")*(u[2]*u[3]-u[4])+(1-u[1])*(u[6]*" + clampExpression("u[5]", rate) + "+(1-u[6])*u[5])"));
+        devices.add(function(prefRate, prefRate, List.of(id + "_FRT", vac, id + "_IDLIM", pref, afterRideThrough), 0.0,
+                "u[1]*(" + number(trackingGain) + ")*(u[2]*u[3]-u[4])+(1-u[1])*u[5]"));
         devices.add(integrator(pref, pref, prefRate, 1.0, initial.activePower()));
         devices.add(function(id + "_IDE", id + "_IDE", List.of(p, pref), 0.0, "u[2]-u[1]"));
     }

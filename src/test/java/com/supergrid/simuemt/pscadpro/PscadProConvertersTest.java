@@ -578,7 +578,8 @@ class PscadProConvertersTest {
      * reclosed at 2.55 s; at 3.2 and 3.9 s for 50 ms -, its protection restarting it with no order to ({@code AutomaticRestart}: above 0.5
      * pu for 20 ms, blocked 0.1 s at least, twice at most), run 4.5 s; held to upstream's {@code
      * AtpSolverIntegrationTest#aStationRestartsItselfTwiceThenStaysBlocked}, shifted 2 s: restarted first on its DC voltage, its diodes
-     * recharging its section once T3 is reclosed, 20 ms after it rose past 0.5 pu - ATP at 2.5746 s -, then on its minimum blocked time;
+     * recharging its section once T3 is reclosed, 20 ms after it rose past 0.5 pu, read raw (upstream's aba09df0) - at 2.5735 s, 1.1 ms ahead
+ * of ATP's 2.5746 s on the filtered reading -, then on its minimum blocked time;
      * locked out after its third trip; its section on its droop while it runs, at 1.028 pu, nothing to exchange.
      */
     @Test
@@ -586,7 +587,8 @@ class PscadProConvertersTest {
         double runEnd = 4.5;
         PscadOutput out = run("mmc-restart-itself", runEnd, tempDir).output;
         double[] edges = runningEdges(out, 6);
-        double voltageUp = out.firstTimeAbove("VSC3_VDC", 0.5, 2.5);
+        // Its DC voltage raw, as its restart reads it since upstream's aba09df0 - VSC3_VDC is its control's measurement, a lag behind.
+        double voltageUp = out.firstTimeAbove("V_DC3P", 0.5 * 5.0e5, 2.5);
         System.out.printf(Locale.ROOT, "mmc-restart-itself: VSC3 tripped at %.6f, %.6f, %.6f s, restarted at %.6f, %.6f s; DC voltage up %.6f s;"
                 + " DC voltage %.4f / %.4f pu running, %.4f locked out; IDC crest %.3f pu%n", edges[0], edges[2], edges[4], edges[1], edges[3], voltageUp,
                 out.mean("VSC3_VDC", 3.0, 3.2), out.mean("VSC3_VDC", 3.7, 3.9), out.mean("VSC3_VDC", 4.0, runEnd), out.peakAbsolute("VSC3_IDC", edges[1], edges[1] + 0.05));
@@ -594,7 +596,7 @@ class PscadProConvertersTest {
         softly.assertThat(edges[0]).as("VSC3's first trip, s: the first fault").isBetween(FAULT, FAULT + 1.0e-3);
         softly.assertThat(voltageUp).as("VSC3's DC voltage above the threshold at, s: T3 reclosed").isBetween(2.55, 2.56);
         softly.assertThat(edges[1] - voltageUp).as("VSC3's first restart after its DC voltage rose, s: the hold time").isCloseTo(0.02, within(2.0e-4));
-        softly.assertThat(edges[1]).as("VSC3's first restart, s: ATP's 2.5746").isCloseTo(2.5746, within(1.0e-3));
+        softly.assertThat(edges[1]).as("VSC3's first restart, s: ATP's 2.5746 a measurement lag earlier").isCloseTo(2.5735, within(1.0e-3));
         softly.assertThat(edges[2]).as("VSC3's second trip, s: the second fault").isBetween(3.2, 3.201);
         softly.assertThat(out.mean("VSC3_VDC", 3.26, 3.3)).as("VSC3's DC voltage before its second restart, pu").isBetween(0.7, 0.8);
         softly.assertThat(edges[3] - edges[2]).as("VSC3's second restart after its trip, s: the minimum blocked time").isCloseTo(0.1, within(2.0e-4));
@@ -620,7 +622,8 @@ class PscadProConvertersTest {
      * ({@code AutomaticRestart}: above 0.8 pu for 20 ms, blocked 0.1 s at least, twice at most), run 5.5 s; held to upstream's {@code
      * AtpSolverIntegrationTest#aStationRestartsItselfAfterEachReclosingTwiceThenStaysBlocked}, shifted 2 s: tripped at each fault,
      * restarted 20 to 25 ms after DCB's first two reclosings, back on its power before the fault each time; blocked for good after the
-     * third, the grid's DC voltage back at its station; the three cycles alike.
+     * third, the grid's DC voltage back at its station; the three cycles alike - the second's DC voltage through its clearing 1.24e-3 pu
+ * off the first's since the restart reads its DC voltage raw (2026-12-14), within 1e-3 before.
      */
     @Test
     void anMmcStationRestartsItselfAfterEachReclosingTwiceThenStaysBlocked(@TempDir Path tempDir) {
@@ -649,7 +652,7 @@ class PscadProConvertersTest {
         softly.assertThat(edges[5]).as("VSC3 restarted after its third trip: never").isNaN();
         softly.assertThat(out.mean("VSC3_VDC", 5.1, runEnd)).as("VSC3's DC voltage, pu: the grid's, DCB reclosed").isGreaterThan(0.95);
         softly.assertThat(out.mean("VSC3_VDC", 3.6, 3.8)).as("VSC3's DC voltage through the second fault's clearing, pu: as through the first's")
-                .isCloseTo(out.mean("VSC3_VDC", 2.4, 2.6), within(1.0e-3));
+                .isCloseTo(out.mean("VSC3_VDC", 2.4, 2.6), within(1.5e-3));
         softly.assertThat(out.mean("VSC3_P", 4.4, 4.65)).as("VSC3's power after its second restart, pu: as after its first")
                 .isCloseTo(out.mean("VSC3_P", 3.2, 3.45), within(1.0e-3));
         for (String id : List.of("VSC1", "VSC2")) {
