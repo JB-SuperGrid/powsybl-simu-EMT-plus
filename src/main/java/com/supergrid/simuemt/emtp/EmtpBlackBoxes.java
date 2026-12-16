@@ -13,10 +13,12 @@ import com.powsybl.simuemt.extensions.blackbox.BlackBoxInitialValue;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModel;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModelStore;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxPreInitialisation;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxSignal;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
+import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
 import com.powsybl.simuemt.extensions.event.ReferenceStep;
 import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
 import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
@@ -263,18 +265,45 @@ final class EmtpBlackBoxes {
      */
     static EmtpSynchronousMachines.Device instance(String device, BlackBoxModel<?> model, List<String> outputs, List<Double> initialOutputs,
                                                    List<String> inputs, List<Double> initialValues) {
+        BlackBoxArtifact artifact = BlackBoxModels.artifactFor(model, BACKEND, DLL_PLATFORM).orElseThrow();
+        return instance(device, model, BlackBoxModelStore.copyInto(artifact, netlistDirectory()), outputs, initialOutputs, inputs, initialValues);
+    }
+
+    /** The folder of the netlist being written, created. */
+    private static Path netlistDirectory() {
         Path netlist = NETLIST.get();
         if (netlist == null) {
             throw new IllegalStateException("SimuEmt Plus: a black box written outside a netlist");
         }
-        BlackBoxArtifact artifact = BlackBoxModels.artifactFor(model, BACKEND, DLL_PLATFORM).orElseThrow();
-        Path dll;
         try {
-            Files.createDirectories(netlist.getParent());
-            dll = BlackBoxModelStore.copyInto(artifact, netlist.getParent());
+            return Files.createDirectories(netlist.getParent());
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException("SimuEmt Plus: could not create " + netlist.getParent(), e);
         }
+    }
+
+    /**
+     * The DLL {@code converter}'s black box {@code model} runs from, beside the netlist: its vendor's binary - or, pre-initialised
+     * (upstream's {@code 50fd39b8}), the converter's copy of upstream's pre-initialisation wrapper, written with its companion file
+     * beside the vendor's binary, on the load flow as this backend starts it: phase a's angle at t = 0 {@code angle0}. The wrapper
+     * runs the binary through its own start-up on a circuit of its own before the run's first step, then on the run's time that many
+     * periods ahead.
+     */
+    private static Path converterDll(VoltageSourceConverter converter, BlackBoxModel<VoltageSourceConverter> model, AveragedVscInitialState initial,
+                                     double angle0, double omega) {
+        Path directory = netlistDirectory();
+        BlackBoxArtifact vendor = BlackBoxModels.win32Dll(model).orElseThrow();
+        Path dll = BlackBoxModelStore.copyInto(vendor, directory);
+        if (!model.isPreInitialised()) {
+            return dll;
+        }
+        return directory.resolve(BlackBoxPreInitialisation.write(converter, model, vendor, initial, angle0, omega / (2.0 * Math.PI), directory));
+    }
+
+    /** The same, its DLL {@code dll}, already beside the netlist. */
+    private static EmtpSynchronousMachines.Device instance(String device, BlackBoxModel<?> model, Path dll, List<String> outputs,
+                                                           List<Double> initialOutputs, List<String> inputs, List<Double> initialValues) {
+        Path netlist = NETLIST.get();
         String file = netlist.getFileName().toString();
         Path project = netlist.resolveSibling(file.substring(0, file.length() - ".net".length()) + "_pj");
 
@@ -340,9 +369,17 @@ final class EmtpBlackBoxes {
      * its diodes as a typed one ({@code EmtpVoltageSourceConverters#blocking}), the black box told it through its {@code CONVERTER_BLOCKED}
      * input, the valves' gate {@code <id>_GATE}, to hold its integrators itself, its currents then read on the converter's meter, from the
      * bus into it, as a typed control reads them. Deblocked again - by an order or an automatic restart, upstream's {@code 3837a194} - only
-     * through that input back to 0, the black box restarting its own state; one that does not read it is refused a deblocking. Its power
-     * reference ({@code ACTIVE_POWER_REFERENCE_PU}, upstream's {@code 1f71cc38}) the load flow's - this backend writes no step on it -, and
-     * its limits and droop the network's ({@code BlackBoxModels#converterLimit}).
+     * through that input back to 0, the black box restarting its own state; one that does not read it is refused a deblocking - but a
+     * binary released later ({@code BlackBoxModels#releasedLater}), held blocked from the run's first step until its release and deblocked
+     * then without reading it, its own start-up holding its current at zero. Its power reference ({@code ACTIVE_POWER_REFERENCE_PU},
+     * upstream's {@code 1f71cc38}) the load flow's plus the run's step on it, {@code powerStep} ({@code null}: none), its reactive power
+     * reference ({@code REACTIVE_POWER_REFERENCE_PU}, upstream's {@code 50fd39b8}) the load flow's, and its limits and droop the network's
+     * ({@code BlackBoxModels#converterLimit}).
+     *
+     * <p>A vendor's binary wired to its own interface (upstream's {@code 3cf26e2d}): each input in its unit - kV and kA, instantaneous - and
+     * its direction, reversed where it takes the generator convention; each output nothing reads on a pin of its own, {@code <id>_BU<n>};
+     * its modulation indices against its own fixed DC voltage ({@code BlackBoxModel#getModulationDcVoltage}), if it has one. Pre-initialised,
+     * it runs through the converter's copy of the pre-initialisation wrapper ({@link #converterDll}).
      *
      * <p>Its modulation indices are those of the step before: parked a step back ({@code <id>_THB}), they are turned a step on in
      * alpha-beta - as upstream's ATP, PSCAD and Xyce turn a DLL's three-phase outputs -, on top of the step every EMF of this backend is put
@@ -358,7 +395,7 @@ final class EmtpBlackBoxes {
      * angle a step on, 1.7e-2 on it, 2.8e-6 a step back - the bus voltages 3.3e-4, 1.6e-4, 2.3e-8.
      */
     static void converterControl(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
-                                 String[] v, String[] i, double angle0, double omega, double timeStepSeconds) {
+                                 String[] v, String[] i, double angle0, double omega, double timeStepSeconds, ConverterPowerStep powerStep) {
         BlackBoxModel<VoltageSourceConverter> model = BlackBoxModels.of(converter);
         double vbpk = initial.peakPhaseVoltageBase();
         double ibpk = initial.peakPhaseCurrentBase();
@@ -377,10 +414,19 @@ final class EmtpBlackBoxes {
         double currentBase = blockable ? ibpk : -ibpk;
         for (BlackBoxSignal input : model.getInputs()) {
             String pin = id + input.port();
-            if (input.isConstant() || input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU) {
-                // Its power reference the load flow's: this backend writes no step on a converter's.
-                double constant = input.isConstant() ? input.constant() : initial.activePower();
+            if (input.isConstant() || input.quantity() == BlackBoxQuantity.REACTIVE_POWER_REFERENCE_PU
+                    || input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU && powerStep == null) {
+                // Its power references the load flow's, in the binary's direction.
+                double constant = input.isConstant() ? input.constant() : input.sign()
+                        * (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU ? initial.activePower() : initial.reactivePower());
                 devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + pin + ";1;1;" + pin + ",", number(constant) + ",S1,")));
+                inputs.add(pin);
+                continue;
+            }
+            if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU) {
+                // The load flow's plus the run's step on it, as a typed control's setpoint.
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_ZERO"), input.sign() * initial.activePower(), "(" + number(input.sign())
+                        + ")*(" + number(initial.activePower()) + EmtpVoltageSourceConverters.powerStepTerm(powerStep, timeStepSeconds) + ")+0*u[1]"));
                 inputs.add(pin);
                 continue;
             }
@@ -403,13 +449,29 @@ final class EmtpBlackBoxes {
                         + input.quantity() + ", which EMTP does not feed a black-box control");
             };
             double offset = -2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase);
+            // A vendor's binary in its own unit - kV, kA: the host's volts and amperes over 1000 - and direction (upstream's 3cf26e2d).
             switch (input.quantity()) {
-                case TERMINAL_VOLTAGE_A_PU, TERMINAL_VOLTAGE_B_PU, TERMINAL_VOLTAGE_C_PU -> devices.add(EmtpSynchronousMachines.function(pin, pin,
-                        List.of(v[phase]), initial.terminalVoltage() * Math.cos(angle0 + offset), "u[1]/" + number(vbpk)));
-                case CONVERTER_CURRENT_A_PU, CONVERTER_CURRENT_B_PU, CONVERTER_CURRENT_C_PU -> devices.add(EmtpSynchronousMachines.function(pin, pin,
-                        List.of(read[phase]), Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
-                                * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset), "u[1]/(" + number(currentBase) + ")"));
-                default -> pin = dc;
+                case TERMINAL_VOLTAGE_A_PU, TERMINAL_VOLTAGE_B_PU, TERMINAL_VOLTAGE_C_PU -> {
+                    double divisor = input.unit().divisor(vbpk, 1.0e3);
+                    devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(v[phase]), initial.terminalVoltage() * vbpk / divisor
+                            * Math.cos(angle0 + offset), "u[1]/" + number(divisor)));
+                }
+                case CONVERTER_CURRENT_A_PU, CONVERTER_CURRENT_B_PU, CONVERTER_CURRENT_C_PU -> {
+                    double divisor = input.unit().divisor(ibpk, 1.0e3);
+                    devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(read[phase]), input.sign() * ibpk / divisor
+                            * Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
+                            * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset),
+                            "u[1]*(" + number(input.sign() * Math.signum(currentBase) / divisor) + ")"));
+                }
+                default -> {
+                    if (input.unit() == com.powsybl.simuemt.extensions.blackbox.BlackBoxUnit.PU) {
+                        pin = dc;
+                    } else {
+                        double divisor = input.unit().divisor(dcBaseVolts, 1.0e3);
+                        devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_VDP", id + "_VDR"), vdc0 * dcBaseVolts / divisor,
+                                "(u[1]-u[2])/" + number(divisor)));
+                    }
+                }
             }
             inputs.add(pin);
         }
@@ -431,10 +493,19 @@ final class EmtpBlackBoxes {
         }
         // Its modulation indices - or, a black box covering the converter's electrical part, its EMFs per unit and its DC current.
         boolean whole = VoltageSourceConverterModels.coversElectricalPart(converter);
+        // Taken against a fixed DC voltage, the binary's nominal one, in volts - or against the measured one.
+        double fixedDcVolts = model.getModulationDcVoltage() > 0.0 ? model.getModulationDcVoltage() * 1.0e3 : Double.NaN;
         String[] modulation = new String[3];
         List<String> outputs = new ArrayList<>();
         List<Double> initialOutputs = new ArrayList<>();
+        int unread = 0;
         for (BlackBoxSignal output : model.getOutputs()) {
+            if (output.isUnread()) {
+                // A signal nothing reads - a vendor's monitoring -, on a pin of its own.
+                outputs.add(id + "_BU" + unread++);
+                initialOutputs.add(0.0);
+                continue;
+            }
             if (output.quantity() == BlackBoxQuantity.DC_CURRENT_PU) {
                 outputs.add(dcCurrentOutput(id));
                 // The load flow's DC current into terminal 1, on the rating over the DC voltage base.
@@ -452,9 +523,9 @@ final class EmtpBlackBoxes {
             outputs.add(modulation[phase]);
             double emf = emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase));
             // e per unit itself, or m = e / (Vdc / 2), at the load flow.
-            initialOutputs.add(whole ? emf : 2.0 * emf / vdc0 * vbpk / dcBaseVolts);
+            initialOutputs.add(whole ? emf : 2.0 * emf * vbpk / (Double.isNaN(fixedDcVolts) ? vdc0 * dcBaseVolts : fixedDcVolts));
         }
-        devices.add(instance(id + "_BBX", model, outputs, initialOutputs, inputs, initialValues));
+        devices.add(instance(id + "_BBX", model, converterDll(converter, model, initial, angle0, omega), outputs, initialOutputs, inputs, initialValues));
 
         // The frame, at the nominal frequency from the bus's angle at t = 0; the EMFs m max(Vdc, floor) / 2 per unit - the DC voltage floored
         // as the black box divided by it (BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU) -, and every quantity, parked in it.
@@ -468,7 +539,8 @@ final class EmtpBlackBoxes {
         for (int k = 0; k < 3; k++) {
             emf[k] = id + "E" + "abc".charAt(k);
             devices.add(EmtpSynchronousMachines.function(emf[k], emf[k], List.of(modulation[k], dc), emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (k == 2 ? -1 : k)),
-                    whole ? "u[1]+0*u[2]" : "u[1]*0.5*((u[2]+" + floor + ")+ABS(u[2]-" + floor + "))*" + number(0.5 * dcBaseVolts / vbpk)));
+                    whole ? "u[1]+0*u[2]" : !Double.isNaN(fixedDcVolts) ? "u[1]*" + number(0.5 * fixedDcVolts / vbpk) + "+0*u[2]"
+                    : "u[1]*0.5*((u[2]+" + floor + ")+ABS(u[2]-" + floor + "))*" + number(0.5 * dcBaseVolts / vbpk)));
         }
         devices.add(EmtpVoltageSourceConverters.park(id + "_ED", id + "_ED", emf, before, "COS", 1.0, initial.directEmf(), false));
         devices.add(EmtpVoltageSourceConverters.park(id + "_EQ", id + "_EQ", emf, before, "SIN", 1.0, initial.quadratureEmf(), true));

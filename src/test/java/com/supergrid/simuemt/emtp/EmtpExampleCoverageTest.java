@@ -8,6 +8,7 @@ import com.powsybl.commons.PowsyblException;
 import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.circuit.ElectricalNodes;
 import com.powsybl.simuemt.extensions.circuit.VectorGroupOffsets;
 import com.powsybl.simuemt.extensions.line.BergeronLineModel;
@@ -200,6 +201,7 @@ class EmtpExampleCoverageTest {
             "interopera-3t",
             "interopera-3t-dc-fault",
             "interopera-5t",
+            "interopera-5t-dc-fault",
             "kundur-dc",
             "promotion-dc",
             "vsc-three-terminal",
@@ -226,12 +228,17 @@ class EmtpExampleCoverageTest {
             "vsc-monopole-infinite-buses-3-gfm",
             "vsc-monopole-infinite-buses-ground-resistance",
             "vsc-monopole-infinite-buses-metallic-return",
+            "vsc-monopole-lv-ibr",
+            // EPRI's IBR model, a vendor's binary wired to its own interface (upstream's 3cf26e2d), written at its own 10 us: released at
+            // 0.5 s, VSC1 carrying nothing till then; and brought onto the load flow before the run by the pre-initialisation wrapper.
+            "vsc-monopole-lv-ibr-epri",
+            "vsc-monopole-lv-ibr-epri-preinit",
             "two-bus");
 
     /** The network-scale studies, upstream's since {@code 401c921c}. */
     private static final List<String> STUDIES = List.of("cigre-b4", "ieee14-dc", "ieee39-dc", "ieee39-gfl", "ieee39-gfl65", "ieee39-gfm", "ieee39-gfm65",
             "ieee39-mix65", "ieee39-sync", "ieee68-dc", "interopera-3t", "interopera-3t-dc-fault", "interopera-5t",
-            "kundur-dc", "promotion-dc");
+            "interopera-5t-dc-fault", "kundur-dc", "promotion-dc");
 
     /** Every example written, or refused naming what it holds that is not written yet; the written ones pinned. */
     @Test
@@ -245,9 +252,9 @@ class EmtpExampleCoverageTest {
                 List<String> refused = EmtpNetlistWriter.unsupported(network);
                 if (refused.isEmpty()) {
                     written.add(example.name());
-                    softly.assertThat(EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s written", example.name()).exists();
+                    softly.assertThat(EmtpNetlistWriter.write(network, directory, settings(network))).as("%s written", example.name()).exists();
                 } else {
-                    softly.assertThatThrownBy(() -> EmtpNetlistWriter.write(network, directory, SETTINGS)).as("%s refused", example.name())
+                    softly.assertThatThrownBy(() -> EmtpNetlistWriter.write(network, directory, settings(network))).as("%s refused", example.name())
                             .isInstanceOf(PowsyblException.class).hasMessageContaining(refused.get(0));
                     refused.forEach(reason -> reasons.merge(reason.replaceAll("'[^']*'", "'*'"), 1, Integer::sum));
                 }
@@ -318,7 +325,7 @@ class EmtpExampleCoverageTest {
     /** {@code network}, example {@code name}'s or its intermediate network, run and held to its load flow. */
     private static void runsOnItsLoadFlow(String name, Network network) {
         EmtpRunner.Run run = EmtpRunner.run(EmtpNetlists.write(network, directory(name),
-                SETTINGS), EmtpSettings.defaults());
+                settings(network)), EmtpSettings.defaults());
         VectorGroupOffsets offsets = VectorGroupOffsets.of(network);
         ElectricalNodes nodes = ElectricalNodes.of(network);
         boolean bergeron = network.getLineStream().anyMatch(l -> l.getExtension(BergeronLineModel.class) != null);
@@ -398,6 +405,15 @@ class EmtpExampleCoverageTest {
         }
         System.out.printf(Locale.ROOT, "%s: buses within %.1e pu and %.1e degree%n", name, worstPu, worstDegrees);
         softly.assertAll();
+    }
+
+    /** {@link #SETTINGS}, at its black boxes' own sample time if a binary of {@code network} is sampled at another - EPRI's {@code ibr2.dll}
+     * at 10 us -, as upstream's Kestrel and PSCAD coverage write such a bench: a binary is called once a step. */
+    static EmtpSimulationSettings settings(Network network) {
+        return java.util.stream.Stream.concat(network.getVoltageSourceConverterStream().map(BlackBoxModels::of),
+                        network.getGeneratorStream().map(BlackBoxModels::of))
+                .filter(java.util.Objects::nonNull).map(model -> model.getSampleTime()).filter(sample -> sample != SETTINGS.timeStepSeconds())
+                .findFirst().map(sample -> new EmtpSimulationSettings(sample, SETTINGS.stopTimeSeconds(), FREQUENCY)).orElse(SETTINGS);
     }
 
     /** Where example {@code name} is written and run live. */

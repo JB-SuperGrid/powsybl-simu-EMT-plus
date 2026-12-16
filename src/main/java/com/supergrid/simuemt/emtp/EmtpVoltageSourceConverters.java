@@ -227,14 +227,16 @@ final class EmtpVoltageSourceConverters {
     }
 
     /** Why {@code step} cannot be written yet - empty if it can: on a converter with a typed grid-following control on its power, or on a
-     * DC voltage droop, and once only. */
+     * DC voltage droop, or with a black-box control reading its power reference, and once only. */
     static List<String> unsupportedPowerStepReasons(Network network, ConverterPowerStep step, List<? extends EmtEvent> events) {
         VoltageSourceConverter converter = network.getVoltageSourceConverter(step.converterId());
-        if (converter == null || com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)
-                || !(converter.getExtension(VscControlModel.class) instanceof GridFollowingControl)
-                || !AveragedVscInitialState.of(converter, (AveragedConverterModel) VoltageSourceConverterModels.of(converter)).activePowerControl()) {
+        boolean blackBox = converter != null && com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter);
+        if (converter == null || blackBox && com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.of(converter).getInputs().stream()
+                .noneMatch(input -> input.quantity() == com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU)
+                || !blackBox && (!(converter.getExtension(VscControlModel.class) instanceof GridFollowingControl)
+                || !AveragedVscInitialState.of(converter, (AveragedConverterModel) VoltageSourceConverterModels.of(converter)).activePowerControl())) {
             return List.of("converter '" + step.converterId() + "''s power reference is stepped, but it is no converter whose typed grid-following"
-                    + " control holds its power");
+                    + " control holds its power, nor a black-box control reading its power reference");
         }
         if (events.stream().filter(e -> e instanceof ConverterPowerStep s && s.converterId().equals(step.converterId())).count() > 1) {
             return List.of("converter '" + step.converterId() + "''s power reference is stepped more than once");
@@ -422,8 +424,8 @@ final class EmtpVoltageSourceConverters {
         return converter(converter, phaseNodes, offsetDegrees, settings, blockingSeconds, deblockingSeconds, null);
     }
 
-    /** The same, its power reference stepped by {@code powerStep} ({@code null}: never) - a typed grid-following control's only
-     * ({@link #unsupportedPowerStepReasons}). */
+    /** The same, its power reference stepped by {@code powerStep} ({@code null}: never) - a typed grid-following control's, or a
+     * black-box control's reading it ({@link #unsupportedPowerStepReasons}). */
     static List<EmtpSynchronousMachines.Device> converter(VoltageSourceConverter converter, String[] phaseNodes, double offsetDegrees,
                                                           EmtpSimulationSettings settings, double blockingSeconds, double deblockingSeconds,
                                                           ConverterPowerStep powerStep) {
@@ -455,7 +457,7 @@ final class EmtpVoltageSourceConverters {
 
         // A black-box control: its DLL's EMFs, parked for the power stage (EmtpBlackBoxes).
         if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
-            EmtpBlackBoxes.converterControl(devices, converter, id, initial, v, i, angle0, omega, settings.timeStepSeconds());
+            EmtpBlackBoxes.converterControl(devices, converter, id, initial, v, i, angle0, omega, settings.timeStepSeconds(), powerStep);
             emfsAndDcCurrent(devices, converter, initial, false, new Sequences(id + "_ID", id + "_IQ", null, null, null, null), cos2, sin2,
                     emfMagnitude, emfAngle, omega, settings);
             terminalPower(devices, id, initial);
@@ -1289,6 +1291,18 @@ final class EmtpVoltageSourceConverters {
         return emfPower;
     }
 
+    /** The run's step {@code powerStep} on a power reference, a term to add to the load flow's ("" without one): at once, from the step
+     * after its instant, or along its ramp. */
+    static String powerStepTerm(ConverterPowerStep powerStep, double timeStepSeconds) {
+        if (powerStep == null) {
+            return "";
+        }
+        double start = NumericalAids.switchingInstant(powerStep.timeSeconds(), timeStepSeconds);
+        return "+(" + number(powerStep.deltaPu()) + ")*" + (powerStep.isRamp()
+                ? clamp01("(t-(" + number(start) + "))/" + number(powerStep.rampSeconds()))
+                : step("t-(" + number(start) + ")"));
+    }
+
     /**
      * The active-power loop's error {@code <id>_IDE}: its reference less the power. Its target {@code <id>_PTGT} the setpoint, in {@code
      * DC_DROOP} less its {@link DcVoltageDroopLaw}'s reduction {@code sum g_s (clamp(Vdc, s) - clamp(Vdc0, s))} ({@code <id>_VR}), within
@@ -1309,13 +1323,7 @@ final class EmtpVoltageSourceConverters {
         String target = id + "_PTGT";
         // The setpoint: the load flow's, plus the run's step on it - at once, from the step after its instant, or along its ramp.
         String setpoint = id + "_PSET";
-        String stepTerm = "";
-        if (powerStep != null) {
-            double start = NumericalAids.switchingInstant(powerStep.timeSeconds(), timeStepSeconds);
-            stepTerm = "+(" + number(powerStep.deltaPu()) + ")*" + (powerStep.isRamp()
-                    ? clamp01("(t-(" + number(start) + "))/" + number(powerStep.rampSeconds()))
-                    : step("t-(" + number(start) + ")"));
-        }
+        String stepTerm = powerStepTerm(powerStep, timeStepSeconds);
         devices.add(function(setpoint, setpoint, List.of(p), initial.activePower(), number(initial.activePower()) + stepTerm + "+0*u[1]"));
         if (law.isPresent()) {
             String reduction = id + "_VR";
