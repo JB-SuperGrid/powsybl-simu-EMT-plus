@@ -33,6 +33,7 @@ import com.powsybl.simuemt.extensions.LoadModel;
 import com.powsybl.simuemt.extensions.arrester.ArresterPlacement;
 import com.powsybl.simuemt.extensions.arrester.SurgeArresters;
 import com.powsybl.simuemt.extensions.arrester.ZnOArresterModel;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxModel;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
 import com.powsybl.simuemt.extensions.circuit.CoupledLineParameters;
@@ -388,6 +389,13 @@ public final class EmtpNetlistWriter {
                     .mapToDouble(e -> ((ConverterBlocking) e).timeSeconds()).findFirst().orElse(Double.NaN);
             double deblocking = events.stream().filter(e -> e instanceof ConverterDeblocking d && d.converterId().equals(converter.getId()))
                     .mapToDouble(e -> ((ConverterDeblocking) e).timeSeconds()).findFirst().orElse(Double.NaN);
+            BlackBoxModel<com.powsybl.iidm.network.VoltageSourceConverter> blackBox = BlackBoxModels.of(converter);
+            if (Double.isNaN(blocking) && blackBox != null && blackBox.getReleaseTime() > 0.0 && !blackBox.isPreInitialised()) {
+                // A binary that starts from rest, released later: held blocked from the run's first step until its release, as upstream's
+                // VscBlocking has it (3cf26e2d) - pre-initialised, released before the run in its wrapper's circuit.
+                blocking = Double.MIN_VALUE;
+                deblocking = blackBox.getReleaseTime();
+            }
             ConverterPowerStep powerStep = events.stream().filter(e -> e instanceof ConverterPowerStep s && s.converterId().equals(converter.getId()))
                     .map(ConverterPowerStep.class::cast).findFirst().orElse(null);
             for (EmtpSynchronousMachines.Device device : EmtpVoltageSourceConverters.converter(converter, phaseNodes(bus.getId()),
