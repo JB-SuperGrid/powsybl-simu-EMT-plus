@@ -8,6 +8,7 @@ import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.iidm.network.VoltageSourceConverter;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.hvdc.AveragedConverterModel;
 import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.DcVoltageDroopLaw;
@@ -90,6 +91,12 @@ import static org.assertj.core.api.Assertions.within;
  * lumped pi a conductor, an undamped 110 Hz mode at AC/DC #4 had them 2.3e-2 pu off -: 120 electrical nodes, buses within 1.2e-3 pu,
  * converters' powers within 2.1e-4 pu, DC voltages within 6.2e-4 pu, in 5 minutes 25 s.
  *
+ * <p>A black box runs at its binary's own sample time, and a binary that starts from rest, released later, from its load flow: PSCAD
+ * refuses it a run from rest (upstream's {@code 9affc271}). Run 2026-12-16, EPRI's IBR model on upstream's low-voltage bench, at 10 us:
+ * {@code vsc-monopole-lv-ibr}, {@code -epri} from its snapshot and {@code -epri-preinit} from rest, buses within 1.3e-5 pu, converters'
+ * powers within 8.5e-6 pu, DC voltages within 8.6e-7 pu; {@code interopera-5t-dc-fault}, 276 electrical nodes, within 1.3e-3, 2e-4 and
+ * 6.5e-4 pu, the four in 14 minutes 38 s.
+ *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
@@ -134,8 +141,8 @@ class PscadProExampleCoverageTest {
     private static void runsOnItsLoadFlow(ExampleCatalogue.Example example, Network network, Path tempDir) {
         boolean gridForming = network.getVoltageSourceConverterStream().anyMatch(c -> c.getExtension(VscControlModel.class) instanceof GridFormingControl);
         double runEnd = gridForming ? GRID_FORMING_RUN_END : RUN_END;
-        PscadSimulationSettings settings = new PscadSimulationSettings(20.0e-6, runEnd, 50.0, PscadEdition.PROFESSIONAL);
-        PscadProSimulation.PscadProRun run = hasSaturableCore(network)
+        PscadSimulationSettings settings = new PscadSimulationSettings(timeStep(network), runEnd, 50.0, PscadEdition.PROFESSIONAL);
+        PscadProSimulation.PscadProRun run = hasSaturableCore(network) || releasedLater(network)
                 ? PscadProRuns.runFromSteadyState(network, tempDir, settings, List.of(), PscadProSettings.defaults())
                 : PscadProRuns.run(network, tempDir, settings, List.of(), PscadProSettings.defaults());
         PscadCircuit circuit = run.project().circuit();
@@ -210,6 +217,21 @@ class PscadProExampleCoverageTest {
     }
 
     /** Whether a transformer of {@code network} has a saturable core. */
+    /** 20 us, or a black box's own sample time - EPRI's {@code ibr2.dll}, 10 us -: a binary is called once a step, as upstream's PSCAD
+     * coverage writes such a bench. */
+    private static double timeStep(Network network) {
+        return network.getVoltageSourceConverterStream().map(BlackBoxModels::of).filter(java.util.Objects::nonNull)
+                .mapToDouble(model -> model.getSampleTime()).findFirst().orElse(20.0e-6);
+    }
+
+    /** Whether a converter of {@code network} runs a binary that starts from rest, released later and not pre-initialised (upstream's
+     * {@code 3cf26e2d}): PSCAD refuses it a run from rest, which holds the converter on the load flow past its release (its {@code 9affc271}),
+     * so it runs from a snapshot. */
+    private static boolean releasedLater(Network network) {
+        return network.getVoltageSourceConverterStream().map(BlackBoxModels::of).filter(java.util.Objects::nonNull)
+                .anyMatch(model -> model.getReleaseTime() > 0.0 && !model.isPreInitialised());
+    }
+
     private static boolean hasSaturableCore(Network network) {
         return network.getTwoWindingsTransformerStream().anyMatch(t -> t.getExtension(TransformerSaturation.class) != null)
                 || network.getThreeWindingsTransformerStream().anyMatch(t -> t.getExtension(TransformerSaturation.class) != null);
