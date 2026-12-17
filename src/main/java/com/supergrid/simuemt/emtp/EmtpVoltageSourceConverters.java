@@ -137,7 +137,8 @@ final class EmtpVoltageSourceConverters {
     private static final double DC_VOLTAGE_FLOOR_PU = 0.1;
     /** What keeps a current limit's headroom real: upstream's. */
     private static final double MEASUREMENT_EPS = 1.0e-9;
-    /** A solid DC ground's resistance: ATP's. */
+    /** A solid DC midpoint earthing's resistance: ATP's. A solid DcGround's is upstream's NumericalAids#solidDcGroundOhm, scaled down on a
+     * low-voltage link. */
     private static final double GROUND_CONNECTION_OHM = 1.0e-2;
     /** The least time constant a recovery ramp's tracking takes: upstream's. */
     private static final double MIN_TRACKING_TIME_CONSTANT = 1.0e-4;
@@ -302,7 +303,8 @@ final class EmtpVoltageSourceConverters {
         }
         for (DcGround ground : network.getDcGrounds()) {
             devices.add(element("_RLC", sanitize(ground.getId()), List.of(dcNode(ground.getDcTerminal().getDcNode())),
-                    number(ground.getR() > 0.0 ? ground.getR() : GROUND_CONNECTION_OHM) + ",0,0,0,0,"));
+                    number(ground.getR() > 0.0 ? ground.getR() : NumericalAids.solidDcGroundOhm(ground.getDcTerminal().getDcNode().getNominalV()))
+                            + ",0,0,0,0,"));
         }
         for (DcSwitch dcSwitch : network.getDcSwitches()) {
             List<DcSwitchOperation> operations = events.stream().filter(e -> e instanceof DcSwitchOperation o && o.switchId().equals(dcSwitch.getId()))

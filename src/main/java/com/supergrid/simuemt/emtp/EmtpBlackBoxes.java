@@ -93,6 +93,25 @@ final class EmtpBlackBoxes {
         return reasons;
     }
 
+    /**
+     * The black boxes of {@code network} whose sample time is not {@code timeStepSeconds}, one reason each: a DLL advances its states
+     * by its own sample time at each call, and EMTP calls it once a step - upstream's check before its rate wrapper ({@code 4ced245d},
+     * {@code BlackBoxRate}), which this backend does not load yet.
+     */
+    static List<String> timeStepReasons(Network network, double timeStepSeconds) {
+        List<String> reasons = new ArrayList<>();
+        java.util.stream.Stream.concat(network.getGeneratorStream(), network.getVoltageSourceConverterStream()).forEach(equipment -> {
+            BlackBoxModel<?> model = equipment instanceof Generator generator ? BlackBoxModels.of(generator)
+                    : BlackBoxModels.of((VoltageSourceConverter) equipment);
+            if (model != null && Math.abs(model.getSampleTime() - timeStepSeconds) > 1e-9 * timeStepSeconds) {
+                reasons.add((equipment instanceof Generator ? "generator '" : "voltage source converter '") + equipment.getId() + "': black-box model '"
+                        + model.getModelName() + "' is sampled every " + model.getSampleTime() + " s, the run's time step is " + timeStepSeconds
+                        + " s - a binary is called once a step");
+            }
+        });
+        return reasons;
+    }
+
     /** Whether {@code converter}'s black box reads whether the host has blocked it ({@link BlackBoxQuantity#CONVERTER_BLOCKED}): only then is
      * it deblocked, restarting its own state as that input falls back to 0. */
     static boolean readsBlocking(VoltageSourceConverter converter) {

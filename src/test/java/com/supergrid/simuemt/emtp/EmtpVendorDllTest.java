@@ -119,8 +119,9 @@ class EmtpVendorDllTest {
      * power reference stepped to 0.5 pu into the grid at 1.2 s along its own 1 pu/s ramp, to the white control's steady state.
      *
      * <p>Run 2026-12-16: P and Q within 1.1e-5 of zero until the step; P -0.351 over [1.5, 1.6] s, on its ramp (white -0.500); over
-     * [2.9, 3.0] s P -0.49996 (white -0.50000), Q 0, VSC1's DC voltage 0.99032 (white 0.99046), VSC2's 1.000 - as upstream's Kestrel,
-     * ATP and Xyce.
+     * [2.9, 3.0] s P -0.49996 (white -0.50000), Q 0, VSC1's DC voltage 0.99737 (white 0.99741), VSC2's 1.000 - as upstream's Kestrel,
+     * ATP and Xyce; VSC1's DC voltage as PSCAD Professional's, 0.99745, since the solid DC grounds are scaled down on this 1.2 kV link
+     * (upstream's NumericalAids#solidDcGroundOhm; 0.99032 at 1e-2 ohm each).
      */
     @Test
     @Tag("emtp")
@@ -154,8 +155,8 @@ class EmtpVendorDllTest {
      * P, Q and the DC voltages within 1e-3 of it.
      *
      * <p>Run 2026-12-16: P -0.3004 from the first period (white -0.3004); Q -0.0049 over it, 5e-4 off the white control's -0.0054, then
-     * within 3e-5 of it; over the ramp's end [1.3, 1.4] s Q 3.8e-4 off; over [1.9, 2.0] s P -0.5004, Q -0.0054, VSC1's DC voltage 0.99045,
-     * as the white control's - upstream's Xyce: P 1e-4 apart, Q 5e-4 over the first period.
+     * within 3e-5 of it; over the ramp's end [1.3, 1.4] s Q 3.8e-4 off; over [1.9, 2.0] s P -0.5004, Q -0.0054, VSC1's DC voltage
+     * 0.99741 (0.99045 at 1e-2 ohm a solid DC ground), as the white control's - upstream's Xyce: P 1e-4 apart, Q 5e-4 over the first period.
      */
     @Test
     @Tag("emtp")
