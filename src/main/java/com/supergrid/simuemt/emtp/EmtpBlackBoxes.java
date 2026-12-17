@@ -15,6 +15,7 @@ import com.powsybl.simuemt.extensions.blackbox.BlackBoxModelStore;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxPreInitialisation;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxRate;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxSignal;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
@@ -75,6 +76,8 @@ final class EmtpBlackBoxes {
 
     /** The netlist being written, its DLLs copied beside it. */
     private static final ThreadLocal<Path> NETLIST = new ThreadLocal<>();
+    /** The run's time step, while a netlist is written. */
+    private static final ThreadLocal<Double> TIME_STEP = new ThreadLocal<>();
 
     private EmtpBlackBoxes() {
     }
@@ -94,22 +97,12 @@ final class EmtpBlackBoxes {
     }
 
     /**
-     * The black boxes of {@code network} whose sample time is not {@code timeStepSeconds}, one reason each: a DLL advances its states
-     * by its own sample time at each call, and EMTP calls it once a step - upstream's check before its rate wrapper ({@code 4ced245d},
-     * {@code BlackBoxRate}), which this backend does not load yet.
+     * Why each black box of {@code network} cannot run at {@code timeStepSeconds}: a binary sampled faster than the run, or not every
+     * whole number of its steps - upstream's {@code BlackBoxRate#reasons}; one sampled every whole number of them runs through upstream's
+     * rate wrapper ({@link #hosted}). EMTP runs every black box from its DLL.
      */
     static List<String> timeStepReasons(Network network, double timeStepSeconds) {
-        List<String> reasons = new ArrayList<>();
-        java.util.stream.Stream.concat(network.getGeneratorStream(), network.getVoltageSourceConverterStream()).forEach(equipment -> {
-            BlackBoxModel<?> model = equipment instanceof Generator generator ? BlackBoxModels.of(generator)
-                    : BlackBoxModels.of((VoltageSourceConverter) equipment);
-            if (model != null && Math.abs(model.getSampleTime() - timeStepSeconds) > 1e-9 * timeStepSeconds) {
-                reasons.add((equipment instanceof Generator ? "generator '" : "voltage source converter '") + equipment.getId() + "': black-box model '"
-                        + model.getModelName() + "' is sampled every " + model.getSampleTime() + " s, the run's time step is " + timeStepSeconds
-                        + " s - a binary is called once a step");
-            }
-        });
-        return reasons;
+        return BlackBoxRate.reasons(network, timeStepSeconds, model -> true).stream().map(String::strip).toList();
     }
 
     /** Whether {@code converter}'s black box reads whether the host has blocked it ({@link BlackBoxQuantity#CONVERTER_BLOCKED}): only then is
@@ -118,14 +111,32 @@ final class EmtpBlackBoxes {
         return BlackBoxModels.of(converter).getInputs().stream().anyMatch(input -> input.quantity() == BlackBoxQuantity.CONVERTER_BLOCKED);
     }
 
-    /** Runs {@code writing} with the netlist {@code netlist} as the one its black boxes' DLLs are copied beside. */
-    static <T> T writing(Path netlist, java.util.function.Supplier<T> writing) {
+    /** Runs {@code writing} with the netlist {@code netlist} as the one its black boxes' DLLs are copied beside, the run stepping every
+     * {@code timeStepSeconds}. */
+    static <T> T writing(Path netlist, double timeStepSeconds, java.util.function.Supplier<T> writing) {
         NETLIST.set(netlist.toAbsolutePath());
+        TIME_STEP.set(timeStepSeconds);
         try {
             return writing.get();
         } finally {
             NETLIST.remove();
+            TIME_STEP.remove();
         }
+    }
+
+    /**
+     * What EMTP loads for {@code equipment}'s black box {@code model}, its binary {@code binary} beside the netlist - the vendor's, or its
+     * copy of the pre-initialisation wrapper: that binary, or, sampled every whole number of the run's steps but one, its copy of upstream's
+     * rate wrapper ({@code 4ced245d}, {@code BlackBoxRate}), written with its companion file beside it - which declares the run's step,
+     * calls the binary every that many steps and holds its outputs between.
+     */
+    private static Path hosted(com.powsybl.iidm.network.Connectable<?> equipment, BlackBoxModel<?> model, Path binary) {
+        double timeStepSeconds = TIME_STEP.get();
+        if (BlackBoxRate.ratio(model, timeStepSeconds) <= 1) {
+            return binary;
+        }
+        Path directory = netlistDirectory();
+        return directory.resolve(BlackBoxRate.write(equipment, model, DLL_PLATFORM, timeStepSeconds, directory));
     }
 
     /**
@@ -197,7 +208,7 @@ final class EmtpBlackBoxes {
                         + output.quantity() + ", which EMTP does not take from a black-box excitation");
             }
         }
-        devices.add(instance(name + "_BBX", model, outputs, initialOutputs, inputs, initialValues));
+        devices.add(instance(name + "_BBX", generator, model, outputs, initialOutputs, inputs, initialValues));
         devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(name + "_EFD", name + "_EFD", List.of(efd), initial.efd(), "u[1]")));
         if (withPss && outputs.contains(name + "_VS")) {
             devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(name + "_P1VS", name + "_P1VS", List.of(name + "_VS"), 0.0, "u[1]")));
@@ -250,10 +261,10 @@ final class EmtpBlackBoxes {
         }
         if (governor) {
             String power = name + "_BBPM";
-            devices.add(instance(name + "_BBX", model, List.of(power), List.of(pm0), inputs, initialValues));
+            devices.add(instance(name + "_BBX", generator, model, List.of(power), List.of(pm0), inputs, initialValues));
             devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(name + "_PM", massPower, List.of(power), pm0, "u[1]")));
         } else {
-            devices.add(instance(name + "_BBX", model, List.of(vs), List.of(0.0), inputs, initialValues));
+            devices.add(instance(name + "_BBX", generator, model, List.of(vs), List.of(0.0), inputs, initialValues));
             devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(name + "_P1VS", name + "_P1VS", List.of(vs), 0.0, "u[1]")));
         }
         return devices;
@@ -282,10 +293,11 @@ final class EmtpBlackBoxes {
      * Black box {@code model}'s {@code _cm_dll} device {@code device}: its outputs on {@code outputs}, starting at {@code initialOutputs},
      * its inputs read from {@code inputs}, its parameters the study's then {@code initialValues}; its DLL copied beside the netlist.
      */
-    static EmtpSynchronousMachines.Device instance(String device, BlackBoxModel<?> model, List<String> outputs, List<Double> initialOutputs,
-                                                   List<String> inputs, List<Double> initialValues) {
+    static EmtpSynchronousMachines.Device instance(String device, Generator generator, BlackBoxModel<?> model, List<String> outputs,
+                                                   List<Double> initialOutputs, List<String> inputs, List<Double> initialValues) {
         BlackBoxArtifact artifact = BlackBoxModels.artifactFor(model, BACKEND, DLL_PLATFORM).orElseThrow();
-        return instance(device, model, BlackBoxModelStore.copyInto(artifact, netlistDirectory()), outputs, initialOutputs, inputs, initialValues);
+        return instance(device, model, hosted(generator, model, BlackBoxModelStore.copyInto(artifact, netlistDirectory())), outputs, initialOutputs,
+                inputs, initialValues);
     }
 
     /** The folder of the netlist being written, created. */
@@ -316,9 +328,10 @@ final class EmtpBlackBoxes {
         BlackBoxArtifact vendor = BlackBoxModels.win32Dll(model).orElseThrow();
         Path dll = BlackBoxModelStore.copyInto(vendor, directory);
         if (!model.isPreInitialised()) {
-            return dll;
+            return hosted(converter, model, dll);
         }
-        return directory.resolve(BlackBoxPreInitialisation.write(converter, model, vendor, initial, angle0, omega / (2.0 * Math.PI), directory));
+        return hosted(converter, model, directory.resolve(BlackBoxPreInitialisation.write(converter, model, vendor, initial, angle0, omega / (2.0 * Math.PI),
+                directory)));
     }
 
     /**
@@ -333,9 +346,9 @@ final class EmtpBlackBoxes {
         BlackBoxArtifact vendor = BlackBoxModels.win32Dll(model).orElseThrow();
         Path dll = BlackBoxModelStore.copyInto(vendor, directory);
         if (!model.isPreInitialised()) {
-            return dll;
+            return hosted(generator, model, dll);
         }
-        return directory.resolve(BlackBoxPreInitialisation.write(generator, model, vendor, offsetDegrees, frequencyHz, directory));
+        return hosted(generator, model, directory.resolve(BlackBoxPreInitialisation.write(generator, model, vendor, offsetDegrees, frequencyHz, directory)));
     }
 
     /** The same, its DLL {@code dll}, already beside the netlist. */

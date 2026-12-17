@@ -10,8 +10,10 @@ import com.powsybl.iidm.network.Generator;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.iidm.network.VoltageSourceConverter;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModel;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxModelStore;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxQuantity;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxRate;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
@@ -140,15 +142,19 @@ class EmtpBlackBoxTest {
     }
 
     /** A black-box machine beside typed regulators, taken as upstream's Kestrel takes them, from its field-port DLL's win32 build; a DLL
-     * sampled off the run's step, refused as on every backend. */
+     * sampled every other step of the run, written through the rate wrapper; one sampled off every whole number of its steps, refused as
+     * on every backend. */
     @Test
-    void refusesWhatItDoesNotWriteYet(@TempDir Path tempDir) {
+    void refusesWhatItDoesNotWriteYet(@TempDir Path tempDir) throws IOException {
         assertThat(EmtpBlackBoxes.unsupportedReasons(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachine()))).isEmpty();
         assertThat(EmtpBlackBoxes.unsupportedReasons(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachineAndTypedRegulators())))
                 .isEmpty();
         Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvr());
-        assertThatThrownBy(() -> EmtpNetlists.write(network, tempDir, new EmtpSimulationSettings(10.0e-6, 0.1, FREQUENCY)))
-                .isInstanceOf(PowsyblException.class).hasMessageContaining("is sampled every 2.0E-5 s, the run's time step is 1.0E-5 s");
+        EmtpNetlists.write(network, Files.createDirectories(tempDir.resolve("10us")), new EmtpSimulationSettings(10.0e-6, 0.1, FREQUENCY));
+        assertThat(tempDir.resolve("10us").resolve("simuemt_rate_GEN.txt")).content().isEqualTo("vendor simple_avr_win32.dll\nstep 1.0E-5\n");
+        assertThatThrownBy(() -> EmtpNetlists.write(network, Files.createDirectories(tempDir.resolve("30us")),
+                new EmtpSimulationSettings(30.0e-6, 0.1, FREQUENCY)))
+                .isInstanceOf(PowsyblException.class).hasMessageContaining("is sampled every 2.0E-5 s, the run's time step is 3.0E-5 s");
         assertThat(BlackBoxModels.artifactFor(BlackBoxModels.of(network.getGenerator("GEN")), EmtpBlackBoxes.BACKEND,
                 EmtpBlackBoxes.DLL_PLATFORM)).hasValueSatisfying(dll -> assertThat(dll.platform()).isEqualTo("win32"));
     }
@@ -182,6 +188,58 @@ class EmtpBlackBoxTest {
             System.out.printf(Locale.ROOT, "Efd %.2f-%.2f s: %.6f%n", window[0], window[1], blackBox.mean("control:GEN_EFD", window[0], window[1]));
         }
         softly.assertThat(blackBox.mean("control:GEN_EFD", 0.35, 0.37)).as("the field voltage at its ceiling in the fault").isCloseTo(5.0, within(1e-9));
+        softly.assertAll();
+    }
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#writesABinarySampledEveryOtherStepThroughTheRateWrapperForAnAtpThatRunsDlls} ({@code 4ced245d}) in
+     * EMTP: a binary sampled every 40 us in a run at 20 us is loaded through the generator's copy of upstream's rate wrapper, its companion
+     * file naming the binary beside it and the run's step; at 30 us, not a whole number of its steps, it is refused.
+     */
+    @Test
+    void writesABinarySampledEveryOtherStepThroughTheRateWrapper(@TempDir Path tempDir) throws IOException {
+        Network network = ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAt40Us());
+        String netlist = Files.readString(EmtpNetlists.write(network, tempDir, SETTINGS), StandardCharsets.ISO_8859_1);
+        assertThat(netlist).contains("simuemt_rate_GEN.dll").doesNotContain("simple_avr_40us_win32.dll");
+        assertThat(tempDir.resolve("simuemt_rate_GEN.txt")).content().isEqualTo("vendor simple_avr_40us_win32.dll\nstep 2.0E-5\n");
+        assertThat(BlackBoxModelStore.sha256(Files.readAllBytes(tempDir.resolve("simuemt_rate_GEN.dll")))).isEqualTo(BlackBoxRate.WRAPPER_WIN32.sha256());
+        assertThat(tempDir.resolve("simple_avr_40us_win32.dll")).exists();
+        assertThatThrownBy(() -> EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAt40Us()),
+                Files.createDirectories(tempDir.resolve("30us")), new EmtpSimulationSettings(30.0e-6, 0.8, FREQUENCY)))
+                .isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("is sampled every 4.0E-5 s, the run's time step is 3.0E-5 s - a binary is called every whole number of steps");
+    }
+
+    /**
+     * Upstream's {@code AtpBlackBoxTest#theReferenceBlackBoxAvrSampledEveryOtherStepRunsThroughTheRateWrapperAsAtTheStep} in EMTP: the
+     * reference regulator's binary sampled every 40 us, run at 20 us through the rate wrapper, against the same regulator sampled at the
+     * step, phase A of B2 faulted from 0.3 to 0.4 s: the bus voltages within 1e-5, as upstream holds ATP's.
+     *
+     * <p>Run 2026-12-17: 1.4e-10 before the fault, 4e-8 in it, 1.6e-6 at worst after it - ATP's 3.6e-10, 5e-6 and 2.3e-6; the field
+     * voltage 4.3e-4 at 0.61 s, held between the binary's calls.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxAvrSampledEveryOtherStepRunsThroughTheRateWrapperAsAtTheStep() {
+        Path directory = Path.of("target", "emtp", "black-box-avr-40us");
+        EmtpOutput slower = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvrAt40Us()),
+                directory, SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
+        EmtpOutput atTheStep = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxAvr()),
+                Path.of("target", "emtp", "black-box-avr-40us-step"), SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
+        assertThat(directory.resolve("simuemt_rate_GEN.txt")).content().isEqualTo("vendor simple_avr_40us_win32.dll\nstep 2.0E-5\n");
+        SoftAssertions softly = new SoftAssertions();
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.35, 0.37}, {0.60, 0.62}, {0.76, 0.78}}) {
+            for (String[] phase : new String[][] {{"B1", "A"}, {"B1", "B"}, {"B2", "A"}}) {
+                String scope = EmtpNetlistWriter.voltageScope(phase[0], phase[1].charAt(0));
+                double expected = atTheStep.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = slower.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "40 us %s%s %.2f-%.2f s: %+.2e off the step's%n", phase[0], phase[1], window[0], window[1],
+                        actual / expected - 1.0);
+                softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(1e-5 * expected));
+            }
+            System.out.printf(Locale.ROOT, "40 us Efd %.2f-%.2f s: %.6f, the step's %.6f%n", window[0], window[1],
+                    slower.mean("control:GEN_EFD", window[0], window[1]), atTheStep.mean("control:GEN_EFD", window[0], window[1]));
+        }
         softly.assertAll();
     }
 
