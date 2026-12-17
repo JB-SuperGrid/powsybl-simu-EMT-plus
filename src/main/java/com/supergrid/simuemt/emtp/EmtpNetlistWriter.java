@@ -272,7 +272,7 @@ public final class EmtpNetlistWriter {
         REPRESENTATIVES.set(network.getBusBreakerView().getBusStream().collect(java.util.stream.Collectors.toMap(Identifiable::getId,
                 b -> nodes.representative(b).getId())));
         try {
-            return EmtpBlackBoxes.writing(directory.resolve(name(network) + ".net"), () -> write(network, directory, settings, events, new Devices()));
+            return EmtpBlackBoxes.writing(directory.resolve(name(network) + ".net"), settings.timeStepSeconds(), () -> write(network, directory, settings, events, new Devices()));
         } finally {
             OPERATED_ENDS.remove();
             NODES.remove();

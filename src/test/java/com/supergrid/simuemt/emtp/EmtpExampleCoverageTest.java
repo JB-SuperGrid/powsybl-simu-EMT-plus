@@ -9,6 +9,7 @@ import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxRate;
 import com.powsybl.simuemt.extensions.circuit.ElectricalNodes;
 import com.powsybl.simuemt.extensions.circuit.VectorGroupOffsets;
 import com.powsybl.simuemt.extensions.line.BergeronLineModel;
@@ -89,7 +90,7 @@ class EmtpExampleCoverageTest {
             "createTwoBusNetworkWithDec3A",
             "createTwoBusNetworkWithEmtExtensions",
             "createTwoBusNetworkWithBlackBoxAvr",
-            // Upstream's 4ced245d: simple_avr_40us.dll, written at its own 40 us - EMTP loads no rate wrapper yet.
+            // Upstream's 4ced245d: simple_avr_40us.dll, run at 20 us through upstream's rate wrapper.
             "createTwoBusNetworkWithBlackBoxAvrAt40Us",
             // Upstream's d6df9893: sub_machine_rest.dll, its field voltage found by the pre-initialisation wrapper.
             "createTwoBusNetworkWithPreInitialisedBlackBoxMachine",
@@ -418,13 +419,15 @@ class EmtpExampleCoverageTest {
         softly.assertAll();
     }
 
-    /** {@link #SETTINGS}, at its black boxes' own sample time if a binary of {@code network} is sampled at another - EPRI's {@code ibr2.dll}
-     * at 10 us -, as upstream's Kestrel and PSCAD coverage write such a bench: a binary is called once a step. */
+    /** {@link #SETTINGS}, at its black boxes' own sample time if a binary of {@code network} cannot run at its step - EPRI's {@code
+     * ibr2.dll}, sampled faster, at 10 us -, as upstream's Kestrel and PSCAD coverage write such a bench; one sampled every whole number of
+     * its steps runs at it, through upstream's rate wrapper. */
     static EmtpSimulationSettings settings(Network network) {
         return java.util.stream.Stream.concat(network.getVoltageSourceConverterStream().map(BlackBoxModels::of),
                         network.getGeneratorStream().map(BlackBoxModels::of))
-                .filter(java.util.Objects::nonNull).map(model -> model.getSampleTime()).filter(sample -> sample != SETTINGS.timeStepSeconds())
-                .findFirst().map(sample -> new EmtpSimulationSettings(sample, SETTINGS.stopTimeSeconds(), FREQUENCY)).orElse(SETTINGS);
+                .filter(java.util.Objects::nonNull).filter(model -> BlackBoxRate.ratio(model, SETTINGS.timeStepSeconds()) == 0)
+                .map(model -> model.getSampleTime()).findFirst().map(sample -> new EmtpSimulationSettings(sample, SETTINGS.stopTimeSeconds(), FREQUENCY))
+                .orElse(SETTINGS);
     }
 
     /** Where example {@code name} is written and run live. */
