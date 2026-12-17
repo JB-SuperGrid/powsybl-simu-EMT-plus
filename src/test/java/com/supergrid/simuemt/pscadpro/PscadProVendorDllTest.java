@@ -75,15 +75,6 @@ class PscadProVendorDllTest {
         return new PscadSimulationSettings(TIME_STEP, runEnd, FREQUENCY, PscadEdition.PROFESSIONAL, PscadSwitching.ON_TIME_STEP);
     }
 
-    /**
-     * The same, its switching interpolated - PSCAD's default -, for the bench released later: blocked at its template's snapshot, its
-     * blocked bridge's snubbers draw on CV1, which upstream's restart check holds within 1e-4 pu of the load flow - on the time step,
-     * 1.02e-4 off and refused (run 2026-12-16), interpolated within it, as {@code PscadProExampleCoverageTest} runs it.
-     */
-    private static PscadSimulationSettings interpolated(double runEnd) {
-        return new PscadSimulationSettings(TIME_STEP, runEnd, FREQUENCY, PscadEdition.PROFESSIONAL);
-    }
-
     /** PSCAD's channels and EMTP's scopes of VSC1's P and Q, and both DC voltages. */
     private static final List<String[]> SIGNALS = List.of(new String[] {"VSC1_P", "control:VSC1_PN"}, new String[] {"VSC1_Q", "control:VSC1_QN"},
             new String[] {"VSC1_VDC", "control:VSC1_VDC"}, new String[] {"VSC2_VDC", "control:VSC2_VDC"});
@@ -94,14 +85,18 @@ class PscadProVendorDllTest {
      * 1 pu/s ramp at 1.5 s, then on the white control's steady state: P and the DC voltages within 1e-3 of it, Q within 1e-3 of zero;
      * and on EMTP's run of it within 2e-3 ({@link #againstEmtp}).
      *
+     * <p>On the time step since upstream's {@code pscad-restart-blocked-from-start}: the template blocked VSC1 in the step ending at its
+     * snapshot, which caught the blocking's ringing, CV1 1.3e-3 rad off the load flow's angle, and the restart was refused - this ran
+     * interpolated until then.
+     *
      * <p>Run 2026-12-16: P and Q within 1.1e-5 of zero until the step; P -0.3509 at 1.5 s on its ramp; over [2.9, 3.0] s P -0.49996
      * (white -0.50000), Q 0, the DC voltages 3.8e-5 off the white control's; against EMTP P and Q within 2e-6, VSC2's DC voltage 4e-5.
      */
     @Test
     void epriIbrModelDrivesTheConverterFromItsReleaseToTheWhiteControlsSteadyState() {
-        PscadOutput epri = PscadProRuns.runFromSteadyState(bench("vsc-monopole-lv-ibr-epri"), Path.of("target", "vendor-epri"), interpolated(3.0),
+        PscadOutput epri = PscadProRuns.runFromSteadyState(bench("vsc-monopole-lv-ibr-epri"), Path.of("target", "vendor-epri"), settings(3.0),
                 LV_POWER_STEP, PscadProSettings.defaults()).output();
-        PscadOutput white = PscadProRuns.runFromSteadyState(bench("vsc-monopole-lv-ibr"), Path.of("target", "vendor-epri-white"), interpolated(3.0),
+        PscadOutput white = PscadProRuns.runFromSteadyState(bench("vsc-monopole-lv-ibr"), Path.of("target", "vendor-epri-white"), settings(3.0),
                 LV_POWER_STEP, PscadProSettings.defaults()).output();
         EmtpOutput emtp = EmtpRunner.run(EmtpNetlists.write(bench("vsc-monopole-lv-ibr-epri"), Path.of("target", "emtp", "vendor-epri-pscad"),
                 new EmtpSimulationSettings(TIME_STEP, 3.0, FREQUENCY), LV_POWER_STEP), EmtpSettings.defaults()).output();
