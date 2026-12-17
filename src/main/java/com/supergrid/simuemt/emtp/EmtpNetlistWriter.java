@@ -257,7 +257,7 @@ public final class EmtpNetlistWriter {
             }
         }
         refused.addAll(EmtpVoltageSourceConverters.unsupportedDcEventReasons(network, events));
-        BlackBoxModels.timeStepReasons(network, settings.timeStepSeconds()).forEach(reason -> refused.add(reason.strip()));
+        refused.addAll(EmtpBlackBoxes.timeStepReasons(network, settings.timeStepSeconds()));
         if (!refused.isEmpty()) {
             throw new PowsyblException("SimuEmt Plus: EMTP cannot write network '" + network.getId() + "' yet: " + String.join("; ", refused));
         }

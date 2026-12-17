@@ -89,6 +89,8 @@ class EmtpExampleCoverageTest {
             "createTwoBusNetworkWithDec3A",
             "createTwoBusNetworkWithEmtExtensions",
             "createTwoBusNetworkWithBlackBoxAvr",
+            // Upstream's 4ced245d: simple_avr_40us.dll, written at its own 40 us - EMTP loads no rate wrapper yet.
+            "createTwoBusNetworkWithBlackBoxAvrAt40Us",
             "createTwoBusNetworkWithBlackBoxAvrAndPss",
             "createTwoBusNetworkWithAvrAndTgov1",
             "createTwoBusNetworkWithAvrPss1aAndTgov1",

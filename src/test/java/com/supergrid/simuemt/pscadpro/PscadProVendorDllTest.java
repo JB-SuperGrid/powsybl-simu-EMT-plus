@@ -163,14 +163,14 @@ class PscadProVendorDllTest {
     }
 
     /**
-     * The same binary in the two solvers: every signal within 2e-3 over each window - but VSC1's DC voltage. The bench's DC grounds are
-     * solid, which PSCAD writes as earth itself and EMTP, as upstream's Kestrel, ATP and Xyce, as 1e-2 ohm each: on its 1.2 kV DC link,
-     * whose line is 7.2 mohm, the return's 20 mohm nearly four times the line's drop - VSC1's DC voltage 0.9975 pu in PSCAD at 0.5 pu,
-     * 0.9904 in EMTP (2026-12-16), 0.9905 in upstream's other backends. PSCAD has the bench's own.
+     * The same binary in the two solvers: every signal within 2e-3 over each window. The bench's DC grounds are solid: earth itself in
+     * PSCAD, 1.2e-4 ohm each in EMTP as upstream's NumericalAids#solidDcGroundOhm scales them on its 1.2 kV link - at 1e-2 ohm, as at
+     * HVDC, its return's 20 mohm beside its 7.2 mohm line had VSC1's DC voltage 0.9904 in EMTP against PSCAD's 0.9975 at 0.5 pu
+     * (2026-12-16); scaled, 0.99741 against 0.99749 (2026-12-17).
      */
     private static void againstEmtp(SoftAssertions softly, PscadOutput pscad, EmtpOutput emtp, double[][] windows) {
         for (double[] window : windows) {
-            for (String[] signal : SIGNALS.stream().filter(signal -> !"VSC1_VDC".equals(signal[0])).toList()) {
+            for (String[] signal : SIGNALS) {
                 softly.assertThat(pscad.mean(signal[0], window[0], window[1])).as("%s against EMTP, %s-%s s", signal[0], window[0], window[1])
                         .isCloseTo(emtp.mean(signal[1], window[0], window[1]), within(2e-3));
             }
