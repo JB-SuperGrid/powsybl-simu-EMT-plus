@@ -304,7 +304,9 @@ final class EmtpBlackBoxes {
     /**
      * The DLL {@code converter}'s black box {@code model} runs from, beside the netlist: its vendor's binary - or, pre-initialised
      * (upstream's {@code 50fd39b8}), the converter's copy of upstream's pre-initialisation wrapper, written with its companion file
-     * beside the vendor's binary, on the load flow as this backend starts it: phase a's angle at t = 0 {@code angle0}. The wrapper
+     * beside the vendor's binary, on the load flow as this backend starts it: phase a's angle at t = 0 {@code angle0}, given a step back,
+     * as the DLL reads the bus - on the bus's own angle the whole grid-forming converter's (upstream's {@code a0050968}) power started
+     * 3.4e-3 off the one initialised on the load flow (2026-12-17), as ATP's, turned the other way, 2.4e-2. The wrapper
      * runs the binary through its own start-up on a circuit of its own before the run's first step, then on the run's time that many
      * periods ahead.
      */
@@ -317,6 +319,23 @@ final class EmtpBlackBoxes {
             return dll;
         }
         return directory.resolve(BlackBoxPreInitialisation.write(converter, model, vendor, initial, angle0, omega / (2.0 * Math.PI), directory));
+    }
+
+    /**
+     * The DLL {@code generator}'s machine black box {@code model} runs from, beside the netlist: its vendor's binary - or, pre-initialised
+     * (upstream's {@code d6df9893}), the machine's copy of upstream's pre-initialisation wrapper, written with its companion file beside
+     * the vendor's binary, on the load flow, phase a's angle its bus's plus {@code offsetDegrees} - the machine's offset a step back, as
+     * the DLL reads the bus: on its own offset, the buses settled 0.38 degree off the load flow (20 us, 0.36 a step) -: the wrapper finds
+     * the field voltage that holds it there before the run's first step, and gives it as the binary's INITIAL_FIELD_VOLTAGE_PU.
+     */
+    private static Path machineDll(Generator generator, BlackBoxModel<Generator> model, double offsetDegrees, double frequencyHz) {
+        Path directory = netlistDirectory();
+        BlackBoxArtifact vendor = BlackBoxModels.win32Dll(model).orElseThrow();
+        Path dll = BlackBoxModelStore.copyInto(vendor, directory);
+        if (!model.isPreInitialised()) {
+            return dll;
+        }
+        return directory.resolve(BlackBoxPreInitialisation.write(generator, model, vendor, offsetDegrees, frequencyHz, directory));
     }
 
     /** The same, its DLL {@code dll}, already beside the netlist. */
@@ -442,6 +461,13 @@ final class EmtpBlackBoxes {
                 inputs.add(pin);
                 continue;
             }
+            if (input.quantity() == BlackBoxQuantity.VOLTAGE_REFERENCE_PU) {
+                // The load flow's terminal voltage, as upstream's backends feed it (a0050968): the pre-initialisation wrapper, the only
+                // one let read it, overwrites it with the reference it found.
+                devices.add(constant(pin, initial.terminalVoltage()));
+                inputs.add(pin);
+                continue;
+            }
             if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_PU) {
                 // The load flow's plus the run's step on it, as a typed control's setpoint.
                 devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_ZERO"), input.sign() * initial.activePower(), "(" + number(input.sign())
@@ -544,7 +570,7 @@ final class EmtpBlackBoxes {
             // e per unit itself, or m = e / (Vdc / 2), at the load flow.
             initialOutputs.add(whole ? emf : 2.0 * emf * vbpk / (Double.isNaN(fixedDcVolts) ? vdc0 * dcBaseVolts : fixedDcVolts));
         }
-        devices.add(instance(id + "_BBX", model, converterDll(converter, model, initial, angle0, omega), outputs, initialOutputs, inputs, initialValues));
+        devices.add(instance(id + "_BBX", model, converterDll(converter, model, initial, angle0 - omega * timeStepSeconds, omega), outputs, initialOutputs, inputs, initialValues));
 
         // The frame, at the nominal frequency from the bus's angle at t = 0; the EMFs m max(Vdc, floor) / 2 per unit - the DC voltage floored
         // as the black box divided by it (BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU) -, and every quantity, parked in it.
@@ -669,6 +695,14 @@ final class EmtpBlackBoxes {
                 inputs.add(typedRegulators(devices, generator, id, v, v0, vbpk, signals, pin));
                 continue;
             }
+            if (input.quantity() == BlackBoxQuantity.MECHANICAL_POWER_PU) {
+                // The load flow's, as upstream's backends and its pre-initialisation wrapper feed it (d6df9893): the machine's electrical
+                // power and its stator's losses - no governor turns it.
+                devices.add(constant(pin, model.isPreInitialised() ? BlackBoxPreInitialisation.mechanicalPower(generator, model, offsetDegrees)
+                        : BlackBoxPreInitialisation.mechanicalPower(new double[] {vr, vi}, i0, r)));
+                inputs.add(pin);
+                continue;
+            }
             int phase = switch (input.quantity()) {
                 case TERMINAL_VOLTAGE_A_PU, MACHINE_CURRENT_A_PU -> 0;
                 case TERMINAL_VOLTAGE_B_PU, MACHINE_CURRENT_B_PU -> 1;
@@ -714,7 +748,15 @@ final class EmtpBlackBoxes {
                         + output.quantity() + ", which EMTP does not take from a black-box machine");
             }
         }
-        devices.add(instance(id + "_BBX", model, outputPins, initialOutputValues, inputs, initialValues));
+        // Pre-initialised, the wrapper's circuit turned a step back, as Theta0 is: the DLL reads the bus a step behind.
+        devices.add(instance(id + "_BBX", model, machineDll(generator, model, offsetDegrees - Math.toDegrees(omega * dt), settings.nominalFrequencyHz()), outputPins,
+                initialOutputValues, inputs, initialValues));
+        // Its field current, where the binary gives it, recorded: upstream's measure of a pre-initialised machine against one initialised
+        // by its own data.
+        String fieldCurrent = signals.get(BlackBoxQuantity.FIELD_CURRENT_PU);
+        if (fieldCurrent != null) {
+            devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(id + "_IFD", id + "_IFD", List.of(fieldCurrent), 0.0, "u[1]")));
+        }
 
         // The EMFs in volts, turned two steps on: e'_k = (2/3) sum_j e_j cos(phi - (k - j) 2 pi / 3).
         double turn = 2.0 * omega * dt;

@@ -154,9 +154,10 @@ class EmtpVendorDllTest {
      * the load flow's 0.3 pu into the grid, then follows its power reference stepped to 0.5 pu, as the white control at the same load flow:
      * P, Q and the DC voltages within 1e-3 of it.
      *
-     * <p>Run 2026-12-16: P -0.3004 from the first period (white -0.3004); Q -0.0049 over it, 5e-4 off the white control's -0.0054, then
-     * within 3e-5 of it; over the ramp's end [1.3, 1.4] s Q 3.8e-4 off; over [1.9, 2.0] s P -0.5004, Q -0.0054, VSC1's DC voltage
-     * 0.99741 (0.99045 at 1e-2 ohm a solid DC ground), as the white control's - upstream's Xyce: P 1e-4 apart, Q 5e-4 over the first period.
+     * <p>Run 2026-12-17, the wrapper's circuit a step back as the DLL reads the bus: P -0.3004 from the first period (white -0.3004); Q
+     * -0.00536 over it, 3.7e-5 off the white control's -0.00540 (5e-4 on the bus's own angle, 2026-12-16), then within 1e-6 of it; over
+     * the ramp's end [1.3, 1.4] s Q 3.8e-4 off; over [1.9, 2.0] s P -0.5004, Q -0.0054, VSC1's DC voltage 0.99741 (0.99045 at 1e-2 ohm a
+     * solid DC ground), as the white control's - upstream's Xyce: P 1e-4 apart, Q 5e-4 over the first period.
      */
     @Test
     @Tag("emtp")

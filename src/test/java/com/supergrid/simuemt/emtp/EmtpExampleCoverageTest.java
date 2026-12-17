@@ -91,6 +91,8 @@ class EmtpExampleCoverageTest {
             "createTwoBusNetworkWithBlackBoxAvr",
             // Upstream's 4ced245d: simple_avr_40us.dll, written at its own 40 us - EMTP loads no rate wrapper yet.
             "createTwoBusNetworkWithBlackBoxAvrAt40Us",
+            // Upstream's d6df9893: sub_machine_rest.dll, its field voltage found by the pre-initialisation wrapper.
+            "createTwoBusNetworkWithPreInitialisedBlackBoxMachine",
             "createTwoBusNetworkWithBlackBoxAvrAndPss",
             "createTwoBusNetworkWithAvrAndTgov1",
             "createTwoBusNetworkWithAvrPss1aAndTgov1",
@@ -235,6 +237,8 @@ class EmtpExampleCoverageTest {
             // 0.5 s, VSC1 carrying nothing till then; and brought onto the load flow before the run by the pre-initialisation wrapper.
             "vsc-monopole-lv-ibr-epri",
             "vsc-monopole-lv-ibr-epri-preinit",
+            // Upstream's a0050968: gfm_converter_rest.dll brought onto the load flow by the pre-initialisation wrapper.
+            "vsc-monopole-infinite-buses-3-converter-blackbox-preinit",
             "two-bus");
 
     /** The network-scale studies, upstream's since {@code 401c921c}. */
@@ -359,7 +363,12 @@ class EmtpExampleCoverageTest {
         double pu = MAGNETIZED_AND_TAPPED.equals(name) ? 1.5e-2 : name.startsWith("createTwoBusNetworkWithOel1B") ? 3.0e-4
                 : "createTwoBusNetworkWithSaturatedMachine".equals(name) ? 2.0e-4 : droopShared ? 1.5e-3 : study || saturableDescribed ? 5.0e-4
                 : 1.0e-4;
-        double degrees = MAGNETIZED_AND_TAPPED.equals(name) ? 0.1 : droopShared ? 0.2 : study ? 0.1 : saturableDescribed ? 0.02 : 0.01;
+        // The machine brought onto the load flow by upstream's pre-initialisation wrapper (d6df9893), its power settled 3.7e-5 pu off the
+        // load flow's, as in every backend: no governor, it swings off it slowly - its buses 0.016 degree off at 0.2 s (2026-12-17), 0.023
+        // off the machine initialised by its own data at 0.78 s (EmtpBlackBoxTest).
+        boolean preInitialisedMachine = "createTwoBusNetworkWithPreInitialisedBlackBoxMachine".equals(name);
+        double degrees = MAGNETIZED_AND_TAPPED.equals(name) ? 0.1 : droopShared ? 0.2 : study ? 0.1 : saturableDescribed || preInitialisedMachine ? 0.02
+                : 0.01;
         for (Bus bus : network.getBusBreakerView().getBuses()) {
             if (Double.isNaN(bus.getV())) {
                 continue;

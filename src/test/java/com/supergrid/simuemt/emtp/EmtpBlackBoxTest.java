@@ -356,6 +356,52 @@ class EmtpBlackBoxTest {
         softly.assertAll();
     }
 
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#thePreInitialisedBlackBoxMachineRunsAsTheOneInitialisedOnTheLoadFlow} ({@code d6df9893})
+     * in EMTP: the reference machine at rest, {@code sub_machine_rest_win32.dll}, brought onto the load flow by upstream's
+     * pre-initialisation wrapper - its field voltage found, its mechanical power the load flow's -, against the same machine initialised
+     * by its own data, {@code sub_machine_field_win32.dll}, under the same typed regulators through the bench's fault: the bus voltages
+     * and the field current within 2e-4, as upstream holds them; the angles within 0.05 degree.
+     *
+     * <p>Run 2026-12-17: the wrapper settled 10.3 s into the binary's clock, at a field voltage of 2.665, as upstream's; the buses 7.1e-5
+     * off in the first period - Kestrel's 6.1e-5 -, 1.6e-5 after, the fault's included; the field current 5.4e-5; the angles drifting to
+     * 0.023 degree at 0.78 s, the wrapper's power 3.7e-5 off the load flow's and no governor. The field voltage 0.7% over in the first
+     * period, the typed AVR's state from the wrapper's Efd0 - upstream's PSCAD 0.8% after its release. With the wrapper's circuit on the
+     * bus's own angle rather than a step back, as the DLL reads it, the buses settled 0.38 degree off.
+     */
+    @Test
+    @Tag("emtp")
+    void thePreInitialisedBlackBoxMachineRunsAsTheOneInitialisedOnTheLoadFlow() throws IOException {
+        Path directory = Path.of("target", "emtp", "black-box-machine-preinit");
+        EmtpOutput rest = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithPreInitialisedBlackBoxMachine()),
+                directory, SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
+        EmtpOutput loadFlow = EmtpRunner.run(EmtpNetlists.write(ExampleNetworks.withLoadFlow(
+                ExampleNetworks.createTwoBusNetworkWithBlackBoxMachineAndTypedRegulators()), Path.of("target", "emtp", "black-box-machine-preinit-field"),
+                SETTINGS, List.of(FAULT)), EmtpSettings.defaults()).output();
+        assertThat(directory.resolve("simuemt_preinit_GEN.log")).content().startsWith("settled ").contains("\nfield ");
+        SoftAssertions softly = new SoftAssertions();
+        for (double[] window : new double[][] {{0.0, 0.02}, {0.20, 0.22}, {0.32, 0.34}, {0.45, 0.47}, {0.60, 0.62}, {0.76, 0.78}}) {
+            for (String[] phase : new String[][] {{"B1", "A"}, {"B1", "B"}, {"B2", "A"}}) {
+                String scope = EmtpNetlistWriter.voltageScope(phase[0], phase[1].charAt(0));
+                double expected = loadFlow.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = rest.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double angleOff = Math.toDegrees(rest.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).angleRadians()
+                        - loadFlow.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).angleRadians());
+                System.out.printf(Locale.ROOT, "pre-initialised %s%s %.2f-%.2f s: %+.2e, %+.4f degree off the field-initialised%n", phase[0], phase[1],
+                        window[0], window[1], actual / expected - 1.0, angleOff);
+                softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(2e-4 * expected));
+                softly.assertThat(angleOff).as("%s%s, %s-%s s, degrees", phase[0], phase[1], window[0], window[1]).isCloseTo(0.0, within(0.05));
+            }
+            double ifd = loadFlow.mean("control:GEN_IFD", window[0], window[1]);
+            System.out.printf(Locale.ROOT, "pre-initialised Ifd %.2f-%.2f s: %.6f, field-initialised %.6f; Efd %.5f, %.5f%n", window[0], window[1],
+                    rest.mean("control:GEN_IFD", window[0], window[1]), ifd, rest.mean("control:GENEfd", window[0], window[1]),
+                    loadFlow.mean("control:GENEfd", window[0], window[1]));
+            softly.assertThat(rest.mean("control:GEN_IFD", window[0], window[1])).as("Ifd, %s-%s s", window[0], window[1])
+                    .isCloseTo(ifd, within(2e-4 * Math.abs(ifd)));
+        }
+        softly.assertAll();
+    }
+
     private static final double MACHINE_TOLERANCE = 2.5e-4;
     private static final double REGULATED_TOLERANCE = 3e-4;
 
@@ -982,6 +1028,25 @@ class EmtpBlackBoxTest {
     /** The grid-forming bench {@code blackBoxVariant} against {@code whiteVariant}: the bus voltages within {@link
      * #GRID_FORMING_VOLTAGE} out of the fault, {@link #GRID_FORMING_FAULT_VOLTAGE} in it, the converters' powers and DC voltages within
      * {@link #GRID_FORMING_MEAN} out of it, {@link #GRID_FORMING_FAULT_MEAN} in it; {@code dll} the binary copied beside the netlist. */
+    /**
+     * Upstream's {@code KestrelBlackBoxSolverTest#thePreInitialisedBlackBoxGridFormingConverterRunsAsTheOneInitialisedOnTheLoadFlow}
+     * ({@code a0050968}) in EMTP: example 3's VSC2 whole as {@code gfm_converter_rest_win32.dll}, built from rest, brought onto the load
+     * flow by upstream's pre-initialisation wrapper - its voltage reference found, fed by the wrapper over the load flow's terminal voltage
+     * this backend gives it -, against {@code gfm_converter_win32.dll} initialised on the load flow by its own data, through the fault;
+     * held as the whole converter's DLL against its white control.
+     *
+     * <p>Run 2026-12-17: the wrapper settled 3.08 s into the binary's clock, its voltage reference at 1.060748, as upstream's; the bus
+     * voltages within 7e-6, the fault's included; VSC1's and VSC2's P 9.4e-5 at most - Kestrel's 1.2e-4 -, with the wrapper's circuit a
+     * step back as the DLL reads the bus: 3.4e-3 on the bus's own angle.
+     */
+    @Test
+    @Tag("emtp")
+    void thePreInitialisedBlackBoxGridFormingConverterRunsAsTheOneInitialisedOnTheLoadFlow() {
+        compareGridForming("black-box-gfm-converter-preinit", "-converter-blackbox-preinit", "-converter-blackbox", "simuemt_preinit_VSC2.dll");
+        assertThat(Path.of("target", "emtp", "black-box-gfm-converter-preinit", "simuemt_preinit_VSC2.log")).content().startsWith("settled ")
+                .contains("\nvoltage-reference ");
+    }
+
     private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant, String dll) {
         Path blackBoxNetlist = EmtpNetlists.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
         EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
