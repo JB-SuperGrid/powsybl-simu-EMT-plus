@@ -1105,6 +1105,24 @@ class EmtpBlackBoxTest {
                 .contains("\nvoltage-reference ");
     }
 
+    /**
+     * Upstream's {@code 7b43ab1a} in EMTP: example 3's VSC2 whole as {@code gfm_converter_published_win32.dll}, built as a vendor
+     * publishes it - from rest, its EMFs in kV, its DC current in kA drawn from its DC terminal, the generator convention, its monitoring
+     * output unread, its own release before the run -, brought onto the load flow by the pre-initialisation wrapper, against {@code
+     * gfm_converter_win32.dll} initialised on the load flow, through the fault: within the pre-initialised one's bounds.
+     *
+     * <p>Run 2026-12-21: the wrapper settled 3.66 s into the binary's clock, its voltage reference at 1.060748, as upstream's; the bus
+     * voltages within 1.4e-6, the fault's included; the powers within 1.7e-4 at most, as the pre-initialised one's.
+     */
+    @Test
+    @Tag("emtp")
+    void thePublishedBlackBoxGridFormingConverterRunsAsTheOneInitialisedOnTheLoadFlow() {
+        compareGridForming("black-box-gfm-converter-published", "-converter-blackbox-published", "-converter-blackbox",
+                "simuemt_preinit_VSC2.dll");
+        assertThat(Path.of("target", "emtp", "black-box-gfm-converter-published", "simuemt_preinit_VSC2.log")).content().startsWith("settled ")
+                .contains("\nvoltage-reference ");
+    }
+
     private static void compareGridForming(String name, String blackBoxVariant, String whiteVariant, String dll) {
         Path blackBoxNetlist = EmtpNetlists.write(gridFormingBench(blackBoxVariant), Path.of("target", "emtp", name), SETTINGS, List.of(GRID_FORMING_FAULT));
         EmtpOutput blackBox = EmtpRunner.run(blackBoxNetlist, EmtpSettings.defaults()).output();
