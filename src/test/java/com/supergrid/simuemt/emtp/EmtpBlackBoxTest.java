@@ -1033,6 +1033,62 @@ class EmtpBlackBoxTest {
                 List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"}), DEBLOCKED_VOLTAGE, DEBLOCKED_MEAN);
     }
 
+    /**
+     * Upstream's {@code b8a570ec} in EMTP: the symmetric monopole's two MMCs ({@code vsc-symmetric-monopole-mmc}) under {@code
+     * gfl_vsc_win32.dll}, their whole grid-following control, driving their averagedMmcModel, against that control white; phase A of B1
+     * faulted from 0.3 to 0.35 s, cleared at its current's zero; P and Q as drawn ({@link #instantaneous}), as upstream compares its
+     * solvers' terminal powers.
+     *
+     * <p>Run 2026-12-21: at rest within 1e-6; in the fault the bus voltages 7.2e-4 (B1A), VSC1's Q 6.7e-3 - upstream's ATP DLL against
+     * its TACS module 6.5e-3, Kestrel's DLL against the white control 3.5e-3 -, its P 8.3e-4, the DC voltages 1.6e-3 (VSC2's just after
+     * the clearing). Held to 1.5 times that, as upstream. The controls' own measured P and Q part by 2.5e-2 just after the clearing: the
+     * white DDSRF control's positive sequence through its filter, the black box's whole power.
+     */
+    @Test
+    @Tag("emtp")
+    void theReferenceBlackBoxConverterControlDrivesAnMmcAsItsWhiteModel() {
+        List<EmtEvent> fault = List.of(new BusFault("FLTA", "B1", 'A', 0.3, 0.35, FaultClearing.AT_CURRENT_ZERO));
+        EmtpOutput blackBox = EmtpRunner.run(EmtpNetlists.write(mmcBench(true), Path.of("target", "emtp", "black-box-gfl-mmc"), SETTINGS, fault),
+                EmtpSettings.defaults()).output();
+        EmtpOutput white = EmtpRunner.run(EmtpNetlists.write(mmcBench(false), Path.of("target", "emtp", "black-box-gfl-mmc-white"), SETTINGS, fault),
+                EmtpSettings.defaults()).output();
+        SoftAssertions softly = new SoftAssertions();
+        for (double[] window : new double[][] {{0.20, 0.22}, {0.32, 0.34}, {0.37, 0.39}, {0.45, 0.47}, {0.76, 0.78}}) {
+            for (String[] phase : List.of(new String[] {"B1", "A"}, new String[] {"B1", "B"}, new String[] {"B2", "A"})) {
+                String scope = EmtpNetlistWriter.voltageScope(phase[0], phase[1].charAt(0));
+                double expected = white.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                double actual = blackBox.fundamentalPhasor(scope, FREQUENCY, window[0], window[1]).magnitude();
+                System.out.printf(Locale.ROOT, "black-box-gfl-mmc %s%s %.2f-%.2f s: black box %+.2e off white%n", phase[0], phase[1], window[0],
+                        window[1], actual / expected - 1.0);
+                softly.assertThat(actual).as("%s%s, %s-%s s", phase[0], phase[1], window[0], window[1]).isCloseTo(expected, within(MMC_VOLTAGE * expected));
+            }
+            for (String signal : List.of("VSC1_P", "VSC1_Q", "VSC1_VDC", "VSC2_P", "VSC2_Q", "VSC2_VDC")) {
+                double expected = white.mean(instantaneous(signal), window[0], window[1]);
+                double actual = blackBox.mean(instantaneous(signal), window[0], window[1]);
+                System.out.printf(Locale.ROOT, "black-box-gfl-mmc %s %.2f-%.2f s: white %.6f, black box %+.2e%n", signal, window[0], window[1], expected,
+                        actual - expected);
+                softly.assertThat(actual).as("%s, %s-%s s", signal, window[0], window[1])
+                        .isCloseTo(expected, within(signal.endsWith("_VDC") ? MMC_DC_VOLTAGE : MMC_POWER));
+            }
+        }
+        softly.assertAll();
+    }
+
+    private static final double MMC_VOLTAGE = 1.1e-3;
+    private static final double MMC_POWER = 1e-2;
+    private static final double MMC_DC_VOLTAGE = 2.5e-3;
+
+    /** The symmetric monopole's two MMCs, their whole grid-following control white, or as {@code gfl_vsc} driving their averagedMmcModel. */
+    private static Network mmcBench(boolean blackBox) {
+        Network network = ExampleNetworks.readVscBench("vsc-symmetric-monopole-mmc", EmtExtensionsXmlReader::readNetwork);
+        if (blackBox) {
+            ExampleNetworks.withGridFollowingBlackBoxControl(network, "VSC1");
+            ExampleNetworks.withGridFollowingBlackBoxControl(network, "VSC2");
+        }
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
     /** {@code network} with VSC1 under an overcurrent protection of 2 pu restarting it once. */
     private static Network protectedVsc1(Network network) {
         network.getVoltageSourceConverter("VSC1").addExtension(VscProtectionModel.class,

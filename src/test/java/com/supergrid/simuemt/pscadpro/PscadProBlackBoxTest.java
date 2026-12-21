@@ -115,6 +115,43 @@ class PscadProBlackBoxTest {
                 new Tolerances(5e-5, 5e-5, 1e-3, 2e-5));
     }
 
+    /**
+     * Upstream's {@code b8a570ec} asks the Professional repository to run it - no MMC bench fits PSCAD Free's 15 nodes: {@code
+     * vsc-symmetric-monopole-mmc}'s two MMCs under {@code gfl_vsc.dll}, their whole grid-following control, driving their averagedMmcModel,
+     * against that control white, and against EMTP's same black box; from rest, released at 2 s, phase A of B1 faulted from 2.5 to 2.55 s,
+     * cleared at its current's zero; upstream's windows 2.2 s later.
+     *
+     * <p>Upstream holds its solvers' terminal powers, which PSCAD does not record: each control records its own, the white DDSRF control
+     * its positive sequence through its filter, the black box its whole power - 2.5e-2 apart on VSC1's P just after the clearing, where
+     * EMTP's terminal powers part by 5.5e-5 ({@link com.supergrid.simuemt.emtp.EmtpBlackBoxTest#theReferenceBlackBoxConverterControlDrivesAnMmcAsItsWhiteModel}).
+     * So P and Q are held to the white control out of the fault's windows only, as upstream within 5e-3; through the fault, to EMTP's black
+     * box, recorded alike.
+     *
+     * <p>Run 2026-12-21, 1 min 7: against the white control the bus voltages 3.6e-4 in the fault, 7e-5 out of it; the DC voltages 1.5e-3
+     * (VSC2's just after the clearing); P and Q out of the fault 2.9e-3 (VSC1's Q 100 ms after the clearing). Against EMTP: the bus
+     * voltages 6.2e-4 in the fault, 5e-5 out of it; P and Q 3.3e-3 (VSC1's Q in the fault), the DC voltages 1.5e-4. The white controls
+     * of the two solvers 2.1e-4 apart.
+     */
+    @Test
+    void theReferenceBlackBoxConverterControlDrivesAnMmcAsItsWhiteModel() {
+        compare("black-box-gfl-mmc", () -> mmcBench(true), () -> mmcBench(false), 3.0, "B1", 2.5, 2.55, new double[] {2.4, 2.52, 2.57, 2.65, 2.96},
+                Stream.concat(Stream.of("VSC1_P", "VSC1_Q", "VSC2_P", "VSC2_Q").map(m -> new Measurement(m, "control:" + m, 0.0, 5e-3, 5e-3, Double.NaN)),
+                        Stream.of("VSC1_VDC", "VSC2_VDC").map(m -> converterMeasurement(m, 2.2e-3, 5e-4))).toList(),
+                new Tolerances(6e-4, 1.5e-4, 1e-3, 1.5e-4));
+    }
+
+    /** The symmetric monopole's two MMCs ({@code vsc-symmetric-monopole-mmc}), their whole grid-following control white, or as {@code
+     * gfl_vsc.dll} driving their averagedMmcModel. */
+    private static Network mmcBench(boolean blackBox) {
+        Network network = ExampleNetworks.readVscBench("vsc-symmetric-monopole-mmc", EmtExtensionsXmlReader::readNetwork);
+        if (blackBox) {
+            ExampleNetworks.withGridFollowingBlackBoxControl(network, "VSC1");
+            ExampleNetworks.withGridFollowingBlackBoxControl(network, "VSC2");
+        }
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
     @Test
     void theReferenceBlackBoxMachineRunsAsItsWhiteModel() {
         compare("black-box-machine", () -> ExampleNetworks.withLoadFlow(ExampleNetworks.createTwoBusNetworkWithBlackBoxMachine()),
@@ -401,8 +438,10 @@ class PscadProBlackBoxTest {
                         : emtp.mean(measurement.emtpScope(), start - SHIFT, start - SHIFT + 0.02) + measurement.emtpOffset();
                 System.out.printf(Locale.ROOT, "%s %s at %.2f s: PSCAD Pro black box %.7f, %+.2e off its white model, %+.2e off EMTP's black box%n", name,
                         measurement.channel(), start, actual, actual - expected, actual - inEmtp);
-                softly.assertThat(actual).as("%s at %s s, against the white model", measurement.channel(), start)
-                        .isCloseTo(expected, within(measurement.white()));
+                double toWhite = inFault ? measurement.whiteFault() : measurement.white();
+                if (!Double.isNaN(toWhite)) {
+                    softly.assertThat(actual).as("%s at %s s, against the white model", measurement.channel(), start).isCloseTo(expected, within(toWhite));
+                }
                 if (!Double.isNaN(inEmtp)) {
                     softly.assertThat(actual).as("%s at %s s, against EMTP", measurement.channel(), start).isCloseTo(inEmtp, within(measurement.emtp()));
                 }
@@ -423,9 +462,13 @@ class PscadProBlackBoxTest {
 
     /**
      * A signal PSCAD records on {@code channel} and EMTP on {@code emtpScope}, plus {@code emtpOffset}; held within {@code white} to the
-     * white model, {@code emtp} to EMTP.
+     * white model - {@code whiteFault} in the fault's windows, not at all if NaN -, {@code emtp} to EMTP.
      */
-    private record Measurement(String channel, String emtpScope, double emtpOffset, double white, double emtp) {
+    private record Measurement(String channel, String emtpScope, double emtpOffset, double white, double emtp, double whiteFault) {
+
+        Measurement(String channel, String emtpScope, double emtpOffset, double white, double emtp) {
+            this(channel, emtpScope, emtpOffset, white, emtp, white);
+        }
     }
 
     /** The bus voltages' relative tolerances: against the white model in and out of the fault's windows, then against EMTP. */
