@@ -240,6 +240,8 @@ class EmtpExampleCoverageTest {
             "vsc-monopole-lv-ibr-epri-preinit",
             // Upstream's a0050968: gfm_converter_rest.dll brought onto the load flow by the pre-initialisation wrapper.
             "vsc-monopole-infinite-buses-3-converter-blackbox-preinit",
+            // Upstream's 7b43ab1a: gfm_converter_published.dll, its EMFs in kV and its DC current in kA, reversed, brought back per unit.
+            "vsc-monopole-infinite-buses-3-converter-blackbox-published",
             "two-bus");
 
     /** The network-scale studies, upstream's since {@code 401c921c}. */
@@ -276,7 +278,7 @@ class EmtpExampleCoverageTest {
                 SETTINGS)).hasMessageContaining("is neither an infinite bus nor a synchronous machine");
         assertThatThrownBy(() -> EmtpNetlistWriter.write(ready(example("vsc-monopole-infinite-buses-2-described-transformers")),
                 tempDir.resolve("described"), SETTINGS)).as("the input network, its converters describing their transformers")
-                .hasMessageContaining("the intermediate network completes the converters [VSC1, VSC2]")
+                .hasMessageContaining("the intermediate network completes the converters and PV parks [VSC1, VSC2]")
                 .hasMessageContaining("write it from its intermediate network (load flow 2)");
     }
 

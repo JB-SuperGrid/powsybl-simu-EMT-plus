@@ -429,7 +429,9 @@ final class EmtpBlackBoxes {
      *
      * <p>A vendor's binary wired to its own interface (upstream's {@code 3cf26e2d}): each input in its unit - kV and kA, instantaneous - and
      * its direction, reversed where it takes the generator convention; each output nothing reads on a pin of its own, {@code <id>_BU<n>};
-     * its modulation indices against its own fixed DC voltage ({@code BlackBoxModel#getModulationDcVoltage}), if it has one. Pre-initialised,
+     * its modulation indices against its own fixed DC voltage ({@code BlackBoxModel#getModulationDcVoltage}), if it has one; a whole
+     * converter's EMFs in kV and its DC current in kA, either reversed (upstream's {@code 7b43ab1a}), brought back per unit in this
+     * project's direction by {@code BlackBoxModels#converterOutputPerUnit} on a function of their own ({@link #perUnitOutput}). Pre-initialised,
      * it runs through the converter's copy of the pre-initialisation wrapper ({@link #converterDll}).
      *
      * <p>Its modulation indices are those of the step before: parked a step back ({@code <id>_THB}), they are turned a step on in
@@ -525,6 +527,8 @@ final class EmtpBlackBoxes {
                     if (input.unit() == com.powsybl.simuemt.extensions.blackbox.BlackBoxUnit.PU) {
                         pin = dc;
                     } else {
+                        // On a pin of its own: a port named Vdc - gfm_converter_published's - would take the per-unit one's, <id>Vdc.
+                        pin = id + "_BI" + input.port();
                         double divisor = input.unit().divisor(dcBaseVolts, 1.0e3);
                         devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_VDP", id + "_VDR"), vdc0 * dcBaseVolts / divisor,
                                 "(u[1]-u[2])/" + number(divisor)));
@@ -556,6 +560,7 @@ final class EmtpBlackBoxes {
         String[] modulation = new String[3];
         List<String> outputs = new ArrayList<>();
         List<Double> initialOutputs = new ArrayList<>();
+        List<EmtpSynchronousMachines.Device> perUnit = new ArrayList<>();
         int unread = 0;
         for (BlackBoxSignal output : model.getOutputs()) {
             if (output.isUnread()) {
@@ -564,10 +569,14 @@ final class EmtpBlackBoxes {
                 initialOutputs.add(0.0);
                 continue;
             }
+            // Given in kV or kA, or reversed (upstream's 7b43ab1a): the DLL's own value on a pin of its own, <id>_BX<port>, brought back per
+            // unit, in this project's direction, on the pin the rest reads.
+            double factor = BlackBoxModels.converterOutputPerUnit(output, initial);
             if (output.quantity() == BlackBoxQuantity.DC_CURRENT_PU) {
-                outputs.add(dcCurrentOutput(id));
                 // The load flow's DC current into terminal 1, on the rating over the DC voltage base.
-                initialOutputs.add(initial.dcCurrent() * initial.dcNominalVoltage() / initial.baseApparentPower());
+                double dcCurrent = initial.dcCurrent() * initial.dcNominalVoltage() / initial.baseApparentPower();
+                outputs.add(perUnitOutput(perUnit, id, output, factor, dcCurrentOutput(id), dcCurrent));
+                initialOutputs.add(dcCurrent / factor);
                 continue;
             }
             int phase = switch (output.quantity()) {
@@ -578,12 +587,14 @@ final class EmtpBlackBoxes {
                         + output.quantity() + ", which EMTP does not take from a black-box control");
             };
             modulation[phase] = id + "M" + "abc".charAt(phase);
-            outputs.add(modulation[phase]);
             double emf = emfMagnitude * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase));
             // e per unit itself, or m = e / (Vdc / 2), at the load flow.
-            initialOutputs.add(whole ? emf : 2.0 * emf * vbpk / (Double.isNaN(fixedDcVolts) ? vdc0 * dcBaseVolts : fixedDcVolts));
+            double initialOutput = whole ? emf : 2.0 * emf * vbpk / (Double.isNaN(fixedDcVolts) ? vdc0 * dcBaseVolts : fixedDcVolts);
+            outputs.add(perUnitOutput(perUnit, id, output, factor, modulation[phase], initialOutput));
+            initialOutputs.add(initialOutput / factor);
         }
         devices.add(instance(id + "_BBX", model, converterDll(converter, model, initial, angle0 - omega * timeStepSeconds, omega), outputs, initialOutputs, inputs, initialValues));
+        devices.addAll(perUnit);
 
         // The frame, at the nominal frequency from the bus's angle at t = 0; the EMFs m max(Vdc, floor) / 2 per unit - the DC voltage floored
         // as the black box divided by it (BlackBoxModels#MODULATION_DC_VOLTAGE_FLOOR_PU) -, and every quantity, parked in it.
@@ -611,6 +622,22 @@ final class EmtpBlackBoxes {
         EmtpVoltageSourceConverters.measurement(devices, id + "_Q", dq, "u[2]*u[3]-u[1]*u[4]", 0.0, initial.reactivePower());
         EmtpVoltageSourceConverters.measurement(devices, id + "_VAC", dq.subList(0, 2), "SQRT(u[1]*u[1]+u[2]*u[2])", 0.0, initial.terminalVoltage());
         EmtpVoltageSourceConverters.measurement(devices, id + "_VDC", List.of(dc), "u[1]", 0.0, vdc0);
+    }
+
+    /**
+     * The pin the DLL writes {@code output} on: {@code pin} itself when it gives it per unit in this project's direction ({@code factor}
+     * 1, {@code BlackBoxModels#converterOutputPerUnit}), else a raw pin of its own, {@code <id>_BX<port>}, brought back onto {@code pin}
+     * by a function multiplying it by {@code factor} - added to {@code perUnit}, starting on {@code initial}.
+     */
+    private static String perUnitOutput(List<EmtpSynchronousMachines.Device> perUnit, String id, BlackBoxSignal output, double factor,
+                                        String pin, double initial) {
+        if (factor == 1.0) {
+            return pin;
+        }
+        String raw = id + "_BX" + output.port();
+        perUnit.add(EmtpSynchronousMachines.function(pin, pin, List.of(raw), initial,
+                (factor < 0.0 ? "(-u[1])*" : "u[1]*") + number(Math.abs(factor))));
+        return raw;
     }
 
     /** The DC current per unit a black box covering {@code id}'s electrical part returns: the current it injects into its DC terminal 1,
