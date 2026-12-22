@@ -467,11 +467,14 @@ final class EmtpVoltageSourceConverters {
         }
         // A grid-forming control: its internal EMF's angle and magnitude, the current through its virtual admittance followed.
         if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl gridForming) {
-            EmtpGridFormingControls.write(devices, converter, model, gridForming, initial, v, i, angle0, omega, blockable, !Double.isNaN(deblockingSeconds));
+            // Deblocked by an order or by its automatic restart, as ATP's (its deblockedFlag): pre-synchronised on the bus while blocked, its
+            // integrals restarted from 0. On the order alone, an offshore island's speed was held through its protection's blockings while
+            // ATP's and PSCAD's tracked the island's - InterOPERA's CNEN 1.7e-2 pu off PSCAD a second later on a fault at D51P.
+            boolean restarts = !Double.isNaN(deblockingSeconds) || restartsAutomatically(converter);
+            EmtpGridFormingControls.write(devices, converter, model, gridForming, initial, v, i, angle0, omega, blockable, restarts);
             emfsAndDcCurrent(devices, converter, initial, false, new Sequences(id + "_ID", id + "_IQ", null, null, null, null), cos2, sin2,
                     emfMagnitude, emfAngle, omega, settings);
             if (blockable) {
-                boolean restarts = !Double.isNaN(deblockingSeconds);
                 freeze(devices, id, List.of("_GXD", "_GXQ", "_UDI", "_UQI"), restarts);
                 freeze(devices, id, List.of("_GLHX", "_GLNX"), false);
             }

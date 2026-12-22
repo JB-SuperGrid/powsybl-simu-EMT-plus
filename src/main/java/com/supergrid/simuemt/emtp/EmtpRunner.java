@@ -8,9 +8,12 @@ import com.powsybl.commons.PowsyblException;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -91,23 +94,45 @@ public final class EmtpRunner {
     /** EMTPWorks' info tool, which EMTP's licensing starts with elevation - Windows asking for administrator rights - when it is not
      * running already. */
     static final String INFO_TOOL = "EMTPInfoTool5.exe";
+    /** The lock file, in the temporary folder, the JVMs start EMTP's info tool under. */
+    static final String INFO_TOOL_LOCK = "simuemt-plus-emtp-info-tool.lock";
+    /** How long EMTP's info tool is given, once started, before a solver runs. */
+    static final long INFO_TOOL_SETTLING_MILLIS = 5_000;
 
     /**
      * Starts EMTPWorks' info tool, {@code EMTPInfoTool5.exe} beside {@code EMTP\emtpopt.exe}'s folder, unless it runs: left to EMTP's
      * licensing, which starts it at each run of the solver, it asks for administrator rights every time (2026-11-16), where started
      * here, as an ordinary process - its manifest asks for none -, it asks for nothing, and the solver then starts nothing. EMTPWorks
      * starts it too, and while it was open nothing was asked. Left running after the run, as EMTPWorks leaves it.
+     *
+     * <p>Under a lock shared by every JVM on the machine, {@link #INFO_TOOL_LOCK} in the temporary folder, and, once started, given
+     * {@link #INFO_TOOL_SETTLING_MILLIS} before any solver runs: test JVMs side by side each found it missing, and their solvers, started
+     * before it was up, asked for it elevated - refused, each stopped on an assertion's dialog after its run, waited on forever (2026-12-22).
      */
     static void ensureInfoToolRunning(EmtpSettings settings) throws IOException {
-        if (ProcessHandle.allProcesses().anyMatch(p -> p.info().command().map(c -> c.toLowerCase(java.util.Locale.ROOT)
-                .endsWith(INFO_TOOL.toLowerCase(java.util.Locale.ROOT))).orElse(false))) {
-            return;
-        }
         Path installation = settings.emtpopt().toAbsolutePath().getParent().getParent();
         Path tool = installation.resolve(INFO_TOOL);
-        if (Files.isRegularFile(tool)) {
-            new ProcessBuilder(tool.toString()).directory(installation.toFile()).start();
+        if (!Files.isRegularFile(tool)) {
+            return;
         }
+        Path lockFile = Path.of(System.getProperty("java.io.tmpdir"), INFO_TOOL_LOCK);
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock ignored = channel.lock()) {
+            // Checked under the lock only: started by another JVM, it has settled once that JVM let the lock go.
+            if (infoToolRuns()) {
+                return;
+            }
+            new ProcessBuilder(tool.toString()).directory(installation.toFile()).start();
+            Thread.sleep(INFO_TOOL_SETTLING_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PowsyblException("SimuEmt Plus: interrupted while EMTP's info tool started", e);
+        }
+    }
+
+    private static boolean infoToolRuns() {
+        return ProcessHandle.allProcesses().anyMatch(p -> p.info().command().map(c -> c.toLowerCase(java.util.Locale.ROOT)
+                .endsWith(INFO_TOOL.toLowerCase(java.util.Locale.ROOT))).orElse(false));
     }
 
     /** Whether EMTP reported an error among {@code lines}. */
