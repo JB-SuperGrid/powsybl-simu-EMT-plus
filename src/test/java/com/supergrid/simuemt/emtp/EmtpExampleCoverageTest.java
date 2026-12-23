@@ -171,6 +171,10 @@ class EmtpExampleCoverageTest {
             "createWindAndPvNetworkWithGroupTransformer",
             // Upstream's WT4B inverter as a black box, its pre-initialisation wrapper around its DLL, its EMFs behind its coupling.
             "createWindTurbineNetworkWithBlackBoxInverter",
+            // Upstream's PV park as a black box, its plant measurement point fed since upstream's plant-other-dll-backends.
+            "createWindAndPvNetworkWithBlackBoxPvPark",
+            // Upstream's d6d6038a: EMTHub's IEEE 118-bus system, at 60 Hz - written, not run live here (see written()).
+            "ieee118",
             // Upstream's WECC type 3 turbine, Dynawo's example, its mechanics and REPC_A.
             "createWindType3Network",
             // Upstream's SVSMO3, WECC's STATCOM, on the WT4B's injector.
@@ -309,8 +313,13 @@ class EmtpExampleCoverageTest {
     /** The examples written, run live on their load flow - but a coupled line's bench with a conductor open, which the balanced load flow
      * knows nothing of: {@code EmtpCoupledLineTest} holds those to their closed form. */
     static List<String> written() {
-        return WRITTEN.stream().filter(name -> !(name.startsWith("createCoupledLine") && name.contains("(true"))).toList();
+        return WRITTEN.stream().filter(name -> !(name.startsWith("createCoupledLine") && name.contains("(true"))).filter(name -> !IEEE_118.equals(name))
+                .toList();
     }
+
+    /** Upstream's IEEE 118-bus study ({@code d6d6038a}): at 60 Hz, which this class's runs at 50 Hz are not - its run, and PSCAD
+     * Professional's upstream asks for, left to a run of its own. */
+    private static final String IEEE_118 = "ieee118";
 
     /** The one example held looser: its magnetizing admittance 1.6 times rated (G 3.3e-4 S, B -1e-3 S), which the writer hangs mid-T as
      * ATP's deck does and the load flow does not - 1.0e-2 pu and 0.087 degree off it (2026-11-14), where upstream holds ATP to running

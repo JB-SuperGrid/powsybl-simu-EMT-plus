@@ -4,7 +4,11 @@
  */
 package com.supergrid.simuemt.emtp;
 
+import com.powsybl.iidm.network.VoltageSourceConverter;
+import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
+import com.powsybl.simuemt.extensions.hvdc.AveragedVscInitialState;
 import com.powsybl.simuemt.extensions.hvdc.plant.RepcAPlantControl;
+import com.powsybl.simuemt.extensions.hvdc.plant.VscPlantControlModel;
 
 import java.util.List;
 import java.util.function.UnaryOperator;
@@ -36,6 +40,62 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.step;
 final class EmtpPlantControls {
 
     private EmtpPlantControls() {
+    }
+
+    /** Whether {@code converter} carries a typed plant control. */
+    static boolean hasPlantControl(VoltageSourceConverter converter) {
+        return converter.getExtension(VscPlantControlModel.class) instanceof RepcAPlantControl;
+    }
+
+    /**
+     * {@code converter}'s typed REPC_A, its devices into {@code devices}, as upstream's ATP writes it ({@code AtpPlantControlWriter}): its
+     * own PLL on the bus's phase voltages {@code v}, peak base {@code vbpk}, as the grid-following control's - {@code w = ws + Kp vq + Ki
+     * int vq}, from {@code angle0} -, the converter's currents {@code currents} read in its frame, per unit of {@code currentBase} into the
+     * converter - negated, out of it, the generator convention REPC_A holds -; {@code Plant_pref} the load flow's power, stepped by the
+     * run's {@code powerStep}, given in the load convention. Returns the outer loops' active and reactive power references, in the load
+     * convention they hold their powers in: {@code <id>_RPOP} and {@code <id>_RPOQ}.
+     */
+    static String[] converter(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
+                              String[] v, double vbpk, String[] currents, double currentBase, double angle0, double wSync, double timeStepSeconds,
+                              ConverterPowerStep powerStep) {
+        RepcAPlantControl plant = (RepcAPlantControl) converter.getExtension(VscPlantControlModel.class);
+        UnaryOperator<String> name = local -> id + "_" + local;
+        // Its own PLL.
+        String theta = name.apply("RPT");
+        String vd = name.apply("RPVD");
+        String vq = name.apply("RPVQ");
+        devices.add(EmtpVoltageSourceConverters.park(vd, vd, v, theta, "COS", vbpk, initial.terminalVoltage(), false));
+        devices.add(EmtpVoltageSourceConverters.park(vq, vq, v, theta, "SIN", vbpk, 0.0, true));
+        String integral = name.apply("RPI");
+        String deviation = name.apply("RPD");
+        String advance = name.apply("RPA");
+        String omega = name.apply("RPW");
+        devices.add(integrator(integral, integral, vq, 1.0, 0.0));
+        devices.add(function(deviation, deviation, List.of(vq, integral), 0.0, "(" + number(plant.getPll().proportionalGain()) + ")*u[1]+("
+                + number(plant.getPll().integralGain()) + ")*u[2]"));
+        devices.add(integrator(advance, advance, deviation, 1.0, 0.0));
+        devices.add(function(theta, theta, List.of(advance), angle0, "(" + number(angle0) + ")+(" + number(wSync) + ")*t+u[1]"));
+        devices.add(function(omega, omega, List.of(deviation), wSync, "(" + number(wSync) + ")+u[1]"));
+        // Its measurements, generator convention: the current out of the converter.
+        String gd = name.apply("RPGD");
+        String gq = name.apply("RPGQ");
+        devices.add(EmtpVoltageSourceConverters.park(gd, gd, currents, theta, "COS", -currentBase, -initial.directCurrent(), false));
+        devices.add(EmtpVoltageSourceConverters.park(gq, gq, currents, theta, "SIN", -currentBase, -initial.quadratureCurrent(), true));
+        // Plant_pref: the load flow's, out of the converter, less the run's step on the power into it.
+        double p0 = -initial.activePower();
+        String plantReference = name.apply("RPPR");
+        String stepTerm = EmtpVoltageSourceConverters.powerStepTerm(powerStep, timeStepSeconds);
+        devices.add(function(plantReference, plantReference, List.of(vq), p0, "(" + number(p0) + ")" + (stepTerm.isEmpty() ? "" : "-(0" + stepTerm + ")")
+                + "+0*u[1]"));
+        String[] references = repcA(devices, name, plant.getVoltageBranch(), plant.getFrequencyBranch(), vd, vq, gd, gq, omega, wSync,
+                new double[] {initial.terminalVoltage(), 0.0, -initial.directCurrent(), -initial.quadratureCurrent()}, p0, -initial.reactivePower(),
+                plantReference);
+        // Into the load convention of the outer loops.
+        String activePower = name.apply("RPOP");
+        String reactivePower = name.apply("RPOQ");
+        devices.add(EmtpVoltageSourceConverters.scoped(function(activePower, activePower, List.of(references[0]), initial.activePower(), "-u[1]")));
+        devices.add(EmtpVoltageSourceConverters.scoped(function(reactivePower, reactivePower, List.of(references[1]), initial.reactivePower(), "-u[1]")));
+        return new String[] {activePower, reactivePower};
     }
 
     /**

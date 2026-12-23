@@ -166,10 +166,17 @@ final class EmtpVoltageSourceConverters {
             reasons.add("its transformer is described by the converter (" + ConverterTransformer.NAME + " location=\"converter\"),"
                     + " which EMTP's netlist does not add");
         }
-        // A plant control on its outer loops' references, upstream's fe4780eb and c2ddb24c: not written yet, refused rather than left out.
-        if (converter.getExtension(com.powsybl.simuemt.extensions.hvdc.plant.VscPlantControlModel.class) != null
-                || com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.plantControl(converter) != null) {
-            reasons.add("its plant control (REPC_A, typed or black box) is not written by the EMTP backend yet");
+        // A plant control on its outer loops' references, upstream's fe4780eb: its typed REPC_A (EmtpPlantControls#converter) or its
+        // black box (c2ddb24c, EmtpBlackBoxes#plantControl - upstream's rules for it checked by EmtpBlackBoxes) on a typed grid-following
+        // control holding its power, as upstream's backends.
+        com.powsybl.simuemt.extensions.hvdc.plant.VscPlantControlModel typedPlant
+                = converter.getExtension(com.powsybl.simuemt.extensions.hvdc.plant.VscPlantControlModel.class);
+        boolean plant = typedPlant != null || com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.plantControl(converter) != null;
+        if (typedPlant != null && !EmtpPlantControls.hasPlantControl(converter)) {
+            reasons.add("its plant control is not a repcAPlantControl");
+        } else if (plant && (!(converter.getExtension(VscControlModel.class) instanceof GridFollowingControl)
+                || converter.getControlMode() != com.powsybl.iidm.network.AcDcConverter.ControlMode.P_PCC)) {
+            reasons.add("its plant control gives its references to a typed grid-following control holding its power (P_PCC)");
         }
         if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl gridForming) {
             reasons.addAll(EmtpGridFormingControls.unsupportedReasons(gridForming));
@@ -543,6 +550,12 @@ final class EmtpVoltageSourceConverters {
             devices.add(function(id + "_IQFRT", frtCurrent, List.of(vac), 0.0, "0*u[1]"));
         }
 
+        // Its plant control, if any: the active and reactive power references, in place of the load flow's - the power step its own.
+        String[] plant = EmtpPlantControls.hasPlantControl(converter) ? EmtpPlantControls.converter(devices, converter, id, initial, v, vbpk, read,
+                currentBase, angle0, omega, settings.timeStepSeconds(), powerStep)
+                : com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.plantControl(converter) != null ? EmtpBlackBoxes.plantControl(devices,
+                converter, id, initial, v, read, currentBase, angle0, omega, settings.timeStepSeconds(), powerStep) : null;
+
         // The outer loops' errors.
         double maxCurrent = control.getCurrentLimit().maxCurrent();
         boolean ramp = initial.activePowerControl() && frt.hasActivePowerRecoveryRamp();
@@ -551,7 +564,8 @@ final class EmtpVoltageSourceConverters {
         String qError = id + "_IQE";
         double trackingGain = 1.0 / Math.max(tau, MIN_TRACKING_TIME_CONSTANT);
         if (initial.activePowerControl()) {
-            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain, settings.timeStepSeconds(), powerStep);
+            activePowerError(devices, converter, initial, frt, p, vac, vdc, trackingGain, settings.timeStepSeconds(), powerStep,
+                    plant == null ? null : plant[0]);
         } else {
             devices.add(function(id + "_IDE", dError, List.of(vdc), 0.0, number(initial.dcVoltage() / initial.dcNominalVoltage()) + "-u[1]"));
         }
@@ -562,6 +576,8 @@ final class EmtpVoltageSourceConverters {
             devices.add(function(id + "_IQE", qError, List.of(q, vac), 0.0, "(" + number(loops.acVoltageDroop()) + ")*(u[1]-" + limited + ")"));
         } else if (initial.acVoltageControl()) {
             devices.add(function(id + "_IQE", qError, List.of(vac), 0.0, number(initial.terminalVoltage()) + "-u[1]"));
+        } else if (plant != null) {
+            devices.add(function(id + "_IQE", qError, List.of(q, plant[1]), 0.0, "u[1]-u[2]"));
         } else {
             devices.add(function(id + "_IQE", qError, List.of(q), 0.0, "u[1]-" + number(initial.reactivePower())));
         }
@@ -1327,14 +1343,20 @@ final class EmtpVoltageSourceConverters {
      * the droop no longer held a DC section a station regulates alone (upstream's real-solver observations).
      */
     private static void activePowerError(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, AveragedVscInitialState initial,
-                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain, double timeStepSeconds, ConverterPowerStep powerStep) {
+                                         FaultRideThrough frt, String p, String vac, String vdc, double trackingGain, double timeStepSeconds, ConverterPowerStep powerStep,
+                                         String plantReference) {
         String id = sanitize(converter.getId());
-        Optional<DcVoltageDroopLaw> law = DcVoltageDroopLaw.of(converter, initial);
+        // Under a plant control, its reference, the power step its own - no DC voltage droop beneath it, as upstream's ATP.
+        Optional<DcVoltageDroopLaw> law = plantReference != null ? Optional.empty() : DcVoltageDroopLaw.of(converter, initial);
         String target = id + "_PTGT";
         // The setpoint: the load flow's, plus the run's step on it - at once, from the step after its instant, or along its ramp.
         String setpoint = id + "_PSET";
         String stepTerm = powerStepTerm(powerStep, timeStepSeconds);
-        devices.add(function(setpoint, setpoint, List.of(p), initial.activePower(), number(initial.activePower()) + stepTerm + "+0*u[1]"));
+        if (plantReference != null) {
+            devices.add(function(setpoint, setpoint, List.of(plantReference), initial.activePower(), "u[1]"));
+        } else {
+            devices.add(function(setpoint, setpoint, List.of(p), initial.activePower(), number(initial.activePower()) + stepTerm + "+0*u[1]"));
+        }
         if (law.isPresent()) {
             String reduction = id + "_VR";
             List<String> terms = new ArrayList<>();

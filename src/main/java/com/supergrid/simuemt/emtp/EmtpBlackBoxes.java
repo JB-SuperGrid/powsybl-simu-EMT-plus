@@ -20,6 +20,7 @@ import com.powsybl.simuemt.extensions.blackbox.BlackBoxSignal;
 import com.powsybl.simuemt.extensions.circuit.MachineInitialState;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.event.ConverterPowerStep;
+import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.event.ReferenceStep;
 import com.powsybl.simuemt.extensions.excitation.ExcitationSystemModel;
 import com.powsybl.simuemt.extensions.excitation.SimplifiedAvrModel;
@@ -626,6 +627,84 @@ final class EmtpBlackBoxes {
     }
 
     /**
+     * The black box of {@code converter}'s plant control - upstream's {@code repc_a.dll}, beside its typed grid-following control -, as
+     * upstream's ATP writes it ({@code AtpPlantControlWriter#writeBlackBox}): fed the bus's phase voltages {@code v}, the converter's
+     * currents {@code read} - per unit of {@code currentBase} into it -, and the run's {@code powerStep} on its power, each in the
+     * binary's unit and direction; started on the load flow, phase a's angle a step back as every DLL of this backend reads the bus
+     * ({@link #converterControl}). Its references, out of the converter, the load flow's until its first call; handed on in the load
+     * convention of the outer loops: {@code <id>_RPOP} and {@code <id>_RPOQ}.
+     */
+    static String[] plantControl(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
+                                 String[] v, String[] read, double currentBase, double angle0, double omega, double timeStepSeconds,
+                                 ConverterPowerStep powerStep) {
+        BlackBoxModel<VoltageSourceConverter> model = BlackBoxModels.plantControl(converter);
+        double vbpk = initial.peakPhaseVoltageBase();
+        double ibpk = initial.peakPhaseCurrentBase();
+        double angle = angle0 - omega * timeStepSeconds;
+        List<String> inputs = new ArrayList<>();
+        for (BlackBoxSignal input : model.getInputs()) {
+            String pin = id + "_PC" + input.port();
+            if (input.isConstant()) {
+                devices.add(constant(pin, input.constant()));
+                inputs.add(pin);
+                continue;
+            }
+            if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU) {
+                // The run's step on the converter's power, load convention, in the binary's direction.
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_ZERO"), 0.0, "(" + number(input.sign()) + ")*(0"
+                        + EmtpVoltageSourceConverters.powerStepTerm(powerStep, timeStepSeconds) + ")+0*u[1]"));
+                inputs.add(pin);
+                continue;
+            }
+            int phase = switch (input.quantity()) {
+                case TERMINAL_VOLTAGE_A_PU, CONVERTER_CURRENT_A_PU -> 0;
+                case TERMINAL_VOLTAGE_B_PU, CONVERTER_CURRENT_B_PU -> 1;
+                case TERMINAL_VOLTAGE_C_PU, CONVERTER_CURRENT_C_PU -> 2;
+                default -> throw new PowsyblException("SimuEmt Plus: converter '" + converter.getId() + "': input '" + input.port() + "' reads "
+                        + input.quantity() + ", which EMTP does not feed a black-box plant control");
+            };
+            double offset = -2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase);
+            if (input.quantity().name().startsWith("TERMINAL_VOLTAGE")) {
+                double divisor = input.unit().divisor(vbpk, 1.0e3);
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(v[phase]), input.sign() * initial.terminalVoltage() * vbpk / divisor
+                        * Math.cos(angle0 + offset), "u[1]*(" + number(input.sign() / divisor) + ")"));
+            } else {
+                double divisor = input.unit().divisor(ibpk, 1.0e3);
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(read[phase]), input.sign() * ibpk / divisor
+                        * Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
+                        * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset),
+                        "u[1]*(" + number(input.sign() * Math.signum(currentBase) / divisor) + ")"));
+            }
+            inputs.add(pin);
+        }
+        List<Double> initialValues = model.getInitialValues().stream()
+                .map(initialValue -> BlackBoxModels.plantControlInitialValue(initialValue.quantity(), initial, angle)).toList();
+        String activeOut = id + "_RPBP";
+        String reactiveOut = id + "_RPBQ";
+        List<String> outputs = new ArrayList<>();
+        List<Double> initialOutputs = new ArrayList<>();
+        int unread = 0;
+        for (BlackBoxSignal output : model.getOutputs()) {
+            if (output.isUnread()) {
+                outputs.add(id + "_PCU" + unread++);
+                initialOutputs.add(0.0);
+                continue;
+            }
+            boolean active = output.quantity() == BlackBoxQuantity.PLANT_ACTIVE_POWER_REFERENCE_PU;
+            outputs.add(active ? activeOut : reactiveOut);
+            initialOutputs.add(active ? -initial.activePower() : -initial.reactivePower());
+        }
+        devices.add(instance(id + "_PCB", model, converterDll(converter, model, initial, angle, omega), outputs, initialOutputs, inputs, initialValues));
+        String activePower = id + "_RPOP";
+        String reactivePower = id + "_RPOQ";
+        devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(activePower, activePower, List.of(activeOut), initial.activePower(),
+                "-u[1]")));
+        devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(reactivePower, reactivePower, List.of(reactiveOut),
+                initial.reactivePower(), "-u[1]")));
+        return new String[] {activePower, reactivePower};
+    }
+
+    /**
      * The pin the DLL writes {@code output} on: {@code pin} itself when it gives it per unit in this project's direction ({@code factor}
      * 1, {@code BlackBoxModels#converterOutputPerUnit}), else a raw pin of its own, {@code <id>_BX<port>}, brought back onto {@code pin}
      * by a function multiplying it by {@code factor} - added to {@code perUnit}, starting on {@code initial}.
@@ -671,6 +750,19 @@ final class EmtpBlackBoxes {
      * ({@link EmtpInjector}): the zero sequence the bus's, which ATP and Kestrel, their sources earthed, add to the EMFs.
      */
     static List<EmtpSynchronousMachines.Device> machine(Generator generator, String[] phaseNodes, double offsetDegrees, EmtpSimulationSettings settings) {
+        return machine(generator, phaseNodes, null, offsetDegrees, null, settings);
+    }
+
+    /**
+     * The same, a black-box PV park's - an inverter reading its plant measurement point ({@code BlackBoxModels#readsPlant}) - on that point's
+     * phase nodes {@code plantNodes}, its group transformer's grid side, as upstream's ATP feeds it: the point's voltages read by probes of
+     * their own, per unit of its bus's peak phase base; its current the inverter's, which its group transformer carries unchanged in per
+     * unit (upstream's {@code BlackBoxModels#plantMeasurementReasons}); its load flow's voltage and powers there given
+     * ({@code BlackBoxPreInitialisation#plantInitialValue}); its active power reference's deviation {@code step}'s, from its instant on
+     * the time step, or 0 ({@code null}).
+     */
+    static List<EmtpSynchronousMachines.Device> machine(Generator generator, String[] phaseNodes, String[] plantNodes, double offsetDegrees,
+                                                        PowerReferenceStep step, EmtpSimulationSettings settings) {
         BlackBoxModel<Generator> model = BlackBoxModels.of(generator);
         com.powsybl.iidm.network.Bus bus = generator.getTerminal().getBusBreakerView().getBus();
         double nominalKv = bus.getVoltageLevel().getNominalV();
@@ -750,6 +842,15 @@ final class EmtpBlackBoxes {
                 inputs.add(typedRegulators(devices, generator, id, v, v0, vbpk, signals, pin));
                 continue;
             }
+            if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU) {
+                devices.add(deviation(pin, step, zero, dt));
+                inputs.add(pin);
+                continue;
+            }
+            if (input.quantity().name().startsWith("PLANT_VOLTAGE")) {
+                inputs.add(plantVoltage(devices, generator, input, pin, plantNodes, zero, offsetDegrees));
+                continue;
+            }
             if (input.quantity() == BlackBoxQuantity.MECHANICAL_POWER_PU) {
                 // The load flow's, as upstream's backends and its pre-initialisation wrapper feed it (d6df9893): the machine's electrical
                 // power and its stator's losses - no governor turns it.
@@ -759,9 +860,10 @@ final class EmtpBlackBoxes {
                 continue;
             }
             int phase = switch (input.quantity()) {
-                case TERMINAL_VOLTAGE_A_PU, MACHINE_CURRENT_A_PU, INVERTER_CURRENT_A_PU -> 0;
-                case TERMINAL_VOLTAGE_B_PU, MACHINE_CURRENT_B_PU, INVERTER_CURRENT_B_PU -> 1;
-                case TERMINAL_VOLTAGE_C_PU, MACHINE_CURRENT_C_PU, INVERTER_CURRENT_C_PU -> 2;
+                // A PV park's plant current: the inverter's, its group transformer carrying it unchanged in per unit.
+                case TERMINAL_VOLTAGE_A_PU, MACHINE_CURRENT_A_PU, INVERTER_CURRENT_A_PU, PLANT_CURRENT_A_PU -> 0;
+                case TERMINAL_VOLTAGE_B_PU, MACHINE_CURRENT_B_PU, INVERTER_CURRENT_B_PU, PLANT_CURRENT_B_PU -> 1;
+                case TERMINAL_VOLTAGE_C_PU, MACHINE_CURRENT_C_PU, INVERTER_CURRENT_C_PU, PLANT_CURRENT_C_PU -> 2;
                 default -> throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': input '" + input.port() + "' reads "
                         + input.quantity() + ", which EMTP does not feed a black-box machine or inverter");
             };
@@ -779,6 +881,8 @@ final class EmtpBlackBoxes {
                 case TERMINAL_VOLTAGE_MAGNITUDE_PU -> v0;
                 // A step back: see above.
                 case TERMINAL_VOLTAGE_ANGLE_RAD -> angle - omega * dt;
+                case PLANT_VOLTAGE_MAGNITUDE_PU, PLANT_ACTIVE_POWER_PU, PLANT_REACTIVE_POWER_PU
+                    -> BlackBoxPreInitialisation.plantInitialValue(generator, offsetDegrees, initialValue.quantity());
                 default -> throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': no initial value of "
                         + initialValue.quantity() + " for a black-box machine");
             });
@@ -829,6 +933,33 @@ final class EmtpBlackBoxes {
             devices.add(EmtpSynchronousMachines.function(e[k], e[k], List.of(outputs), vbpk * emf * Math.cos(emfAngle + offset), expression.toString()));
         }
         return devices;
+    }
+
+    /** A PV park's plant measurement point's phase voltage {@code input} on {@code pin}: its node of {@code plantNodes} read by a probe,
+     * per unit of its bus's peak phase base, from the load flow's ({@code BlackBoxPreInitialisation#plantLoadFlow}). Returns {@code pin}. */
+    private static String plantVoltage(List<EmtpSynchronousMachines.Device> devices, Generator generator, BlackBoxSignal input, String pin,
+                                       String[] plantNodes, String zero, double offsetDegrees) {
+        if (plantNodes == null) {
+            throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': input '" + input.port() + "' reads " + input.quantity()
+                    + ", but no plant measurement point was given");
+        }
+        int phase = switch (input.quantity()) {
+            case PLANT_VOLTAGE_A_PU -> 0;
+            case PLANT_VOLTAGE_B_PU -> 1;
+            default -> 2;
+        };
+        String id = EmtpVoltageSourceConverters.sanitize(generator.getId());
+        char letter = "abc".charAt(phase);
+        String probe = id + "_PV" + letter;
+        devices.add(element("_cI", id + "_PPR" + letter, List.of(plantNodes[phase], "", zero, probe, id + "_PPI" + letter, id + "_PPP" + letter),
+                "-1,1E15,0,0,0,0,>v,0,0,"));
+        com.powsybl.iidm.network.Bus plant = BlackBoxModels.groupTransformer(generator).getTerminal1().getBusBreakerView().getBus();
+        double plantVbpk = plant.getVoltageLevel().getNominalV() * 1.0e3 * Math.sqrt(2.0 / 3.0);
+        double[] v0 = BlackBoxPreInitialisation.plantLoadFlow(generator, offsetDegrees)[0];
+        double offset = -2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase);
+        devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(probe), Math.hypot(v0[0], v0[1]) * Math.cos(Math.atan2(v0[1], v0[0]) + offset),
+                "u[1]/" + number(plantVbpk)));
+        return pin;
     }
 
     /**
