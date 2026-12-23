@@ -121,21 +121,20 @@ class PscadProBlackBoxTest {
      * against that control white, and against EMTP's same black box; from rest, released at 2 s, phase A of B1 faulted from 2.5 to 2.55 s,
      * cleared at its current's zero; upstream's windows 2.2 s later.
      *
-     * <p>Upstream holds its solvers' terminal powers, which PSCAD does not record: each control records its own, the white DDSRF control
-     * its positive sequence through its filter, the black box its whole power - 2.5e-2 apart on VSC1's P just after the clearing, where
-     * EMTP's terminal powers part by 5.5e-5 ({@link com.supergrid.simuemt.emtp.EmtpBlackBoxTest#theReferenceBlackBoxConverterControlDrivesAnMmcAsItsWhiteModel}).
-     * So P and Q are held to the white control out of the fault's windows only, as upstream within 5e-3; through the fault, to EMTP's black
-     * box, recorded alike.
+     * <p>P and Q are the terminal powers, drawn from the bus, instantaneous ({@code VSC1_PT}, upstream's PSCAD writer since {@code
+     * 21fc62d2}), as upstream holds its solvers': held to the white control within upstream's 5e-3 through the fault too, and to EMTP's
+     * black box's ({@code control:VSC1_PN}). Each control's own measurement - the white DDSRF's positive sequence through its filter, the
+     * black box's whole power - parts by 2.5e-2 on VSC1's P just after the clearing.
      *
      * <p>Run 2026-12-21, 1 min 7: against the white control the bus voltages 3.6e-4 in the fault, 7e-5 out of it; the DC voltages 1.5e-3
-     * (VSC2's just after the clearing); P and Q out of the fault 2.9e-3 (VSC1's Q 100 ms after the clearing). Against EMTP: the bus
-     * voltages 6.2e-4 in the fault, 5e-5 out of it; P and Q 3.3e-3 (VSC1's Q in the fault), the DC voltages 1.5e-4. The white controls
-     * of the two solvers 2.1e-4 apart.
+     * (VSC2's just after the clearing). Against EMTP: the bus voltages 6.2e-4 in the fault, 5e-5 out of it; the DC voltages 1.5e-4. The
+     * white controls of the two solvers 2.1e-4 apart. Terminal powers, run 2026-12-23: against the white control 3.4e-3 (VSC1's Q in the
+     * fault), 1.7e-4 out of it; against EMTP 3.3e-3 (VSC1's Q in the fault), 5.8e-4 out of it (VSC1's Q).
      */
     @Test
     void theReferenceBlackBoxConverterControlDrivesAnMmcAsItsWhiteModel() {
         compare("black-box-gfl-mmc", () -> mmcBench(true), () -> mmcBench(false), 3.0, "B1", 2.5, 2.55, new double[] {2.4, 2.52, 2.57, 2.65, 2.96},
-                Stream.concat(Stream.of("VSC1_P", "VSC1_Q", "VSC2_P", "VSC2_Q").map(m -> new Measurement(m, "control:" + m, 0.0, 5e-3, 5e-3, Double.NaN)),
+                Stream.concat(Stream.of("VSC1_P", "VSC1_Q", "VSC2_P", "VSC2_Q").map(m -> new Measurement(m + "T", "control:" + m + "N", 0.0, 5e-3, 5e-3)),
                         Stream.of("VSC1_VDC", "VSC2_VDC").map(m -> converterMeasurement(m, 2.2e-3, 5e-4))).toList(),
                 new Tolerances(6e-4, 1.5e-4, 1e-3, 1.5e-4));
     }

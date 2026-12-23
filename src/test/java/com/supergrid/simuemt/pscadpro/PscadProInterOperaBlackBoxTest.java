@@ -41,27 +41,27 @@ import static org.assertj.core.api.Assertions.within;
  * upstream's three scenarios - the three-phase fault at BANWP, CNWP's power step, the offshore positive pole's infeed tripped. From rest,
  * the events 2.2 s later than upstream's, upstream's 1.5 s compared from 2.2 s on.
  *
- * <p>Held as upstream holds its three solvers, every 20 ms: each station's P and Q - a black box's, recorded unfiltered, passed through
- * the typed control's 1 ms measurement lag - within 1e-3 pu onshore, 1.4e-3 offshore; the poles' DC nodes within 2e-4 pu of 500 kV -
- * PSCAD records no node of the hub's, DCP and DCN. Upstream holds the onshore stations' terminal powers, which PSCAD does not record:
- * each control records its own, the typed DDSRF control its positive sequence through its filter, the black box its whole power. So,
- * as {@code PscadProBlackBoxTest}'s MMC case, a grid-following black box's P and Q are held out of the 120 ms after each event only;
- * the onshore connection points' and the offshore islands' AC voltages - their fundamental's magnitude - held throughout, within 1e-4
- * of the typed run's before the events.
+ * <p>Held as upstream holds its three solvers, every 20 ms: the offshore stations' P and Q - a black box's, recorded unfiltered, passed
+ * through the typed control's 1 ms measurement lag - within 1.4e-3 pu; the onshore stations' terminal powers, drawn from their buses,
+ * instantaneous in both ({@code CNWP_PT}, upstream's PSCAD writer since {@code 21fc62d2}), within 1.7e-3 - upstream's 1e-3 held ATP's
+ * 6.8e-4 and Xyce's 2e-4 as the AC fault clears, Kestrel's 1.46e-3 under a tolerance of its own; the poles' DC nodes within 2e-4 pu of
+ * 500 kV - PSCAD records no node of the hub's, DCP and DCN; the onshore connection points' and the offshore islands' AC voltages - their
+ * fundamental's magnitude - within 1e-4 of the typed run's before the events.
  *
  * <p>Run 2026-12-22, 16 min 49 the three (upstream 96ec0022): {@code gfm_vsc.dll} the typed grid-forming control to 1e-8 through the
- * lag, its runs the typed ones' to as much; with {@code gfl_vsc.dll}, out of the transients the onshore powers within 5.5e-4 (CNWP's
- * and CSWP's Q, 120 ms after CNEP's trip), the DC nodes within 8.1e-5 (DSWP in the fault), the AC voltages within 4.8e-5 (BANWP as the
- * fault clears). In the transients, not held, the onshore powers part by 8.7e-2 (CNWP's P in the fault's first window), 1.8e-2 (CNWP's
- * and CSWP's Q after the trip) and 4.2e-3 (CNWP's Q at its power step), the DC voltages and AC voltages still within the figures above.
+ * lag, its runs the typed ones' to as much; with {@code gfl_vsc.dll} the DC nodes within 8.1e-5 (DSWP in the fault), the AC voltages
+ * within 4.8e-5 (BANWP as the fault clears). The onshore terminal powers, run 2026-12-23 (upstream 21fc62d2): within 1.16e-3 (CNWP's P
+ * in the 20 ms after the AC fault clears), 3.5e-4 after CNEP's trip (CSWP's Q), 9.4e-5 at CNWP's power step - where each control's own
+ * measurement, the typed DDSRF's positive sequence through its filter against the black box's whole power, parted by 8.7e-2.
  *
  * <p>And upstream's {@code aba09df0}, on {@code interopera-3t-dc-fault}: the specifications' UC03-01 to 0.34 s - PSCAD records no voltage
  * of D2MP, the faulted node, DCP besides. Each station blocked by its protection and restarted on its DC voltage raw, whatever controls
  * it, at the same step as its typed control's. Run 2026-12-22, 3 min 47 (upstream 96ec0022): CNWP blocked at 0.30226 s and restarted at
  * 0.31308 s, CNEP at 0.30268 and 0.31266, CNEN at 0.31278 and 0.32276, in every variant the typed ones' to the step. In the 20 ms after
  * the restarts the offshore powers 6.8e-4 (CNEN's, ATP's 6.4e-4), the DC nodes 5.8e-4 (DNWP, gfl_vsc at CNWP - ATP's and Xyce's 2.9e-4,
- * Kestrel's 7.6e-4, held to 4.5e-4 and 1.2e-3 upstream), the AC voltages 3.7e-4 (BON1): held to some 1.5 times that. The onshore black
- * boxes' powers held before the fault only (within 8e-6), the run ending 40 ms after it.
+ * Kestrel's 7.6e-4, held to 4.5e-4 and 1.2e-3 upstream), the AC voltages 3.7e-4 (BON1): held to some 1.5 times that. The onshore
+ * terminal powers, run 2026-12-23: 1.82e-3 (CNWP's Q, from 0.32 s, blocked and restarting) - ATP's and Xyce's 1.17e-3, held to 1.8e-3
+ * upstream, Kestrel's 2.5e-3 -, held to 2.7e-3.
  *
  * <p>Tagged {@code pscad}: run with {@code mvn test -Ppscad}.
  *
@@ -82,20 +82,17 @@ class PscadProInterOperaBlackBoxTest {
     private static final String[] DC_FAULT_NODES = {"DNWP", "DNWN", "DSWP", "DSWN", "DNEP", "DNEN", "DCP", "D13P", "D51P"};
     /** The typed grid-forming control's measurement lag, through which it records its power. */
     private static final double MEASUREMENT_SECONDS = 0.001;
-    /** Upstream's on {@code interopera-3t}: the DC nodes' voltages, the offshore stations' powers, the onshore stations'; the AC voltages
-     * besides. */
-    private static final Tolerances BASE_TOLERANCES = new Tolerances(2.0e-4, 1.4e-3, 1.0e-3, 1.0e-4);
-    /** On {@code interopera-3t-dc-fault}: upstream's for the stations' powers; the DC nodes' voltages and the AC voltages some 1.5 times
-     * what PSCAD measures in the 20 ms after the restarts - upstream's 4.5e-4 on the DC nodes held ATP's and Xyce's 2.9e-4, Kestrel's
-     * 7.6e-4 under a tolerance of its own. */
-    private static final Tolerances DC_FAULT_TOLERANCES = new Tolerances(9.0e-4, 1.0e-3, 1.8e-3, 6.0e-4);
+    /** Upstream's on {@code interopera-3t}: the DC nodes' voltages, the offshore stations' powers; the onshore stations' terminal powers
+     * some 1.5 times PSCAD's 1.16e-3 as the AC fault clears, upstream's 1e-3 holding ATP's 6.8e-4; the AC voltages besides. */
+    private static final Tolerances BASE_TOLERANCES = new Tolerances(2.0e-4, 1.4e-3, 1.7e-3, 1.0e-4);
+    /** On {@code interopera-3t-dc-fault}: upstream's for the offshore stations' powers; the DC nodes' voltages, the onshore stations'
+     * terminal powers and the AC voltages some 1.5 times what PSCAD measures through the fault - upstream's 4.5e-4 on the DC nodes held
+     * ATP's and Xyce's 2.9e-4, its 1.8e-3 on the onshore powers their 1.17e-3, Kestrel's under tolerances of its own. */
+    private static final Tolerances DC_FAULT_TOLERANCES = new Tolerances(9.0e-4, 1.0e-3, 2.7e-3, 6.0e-4);
     /** A blocking's or a restart's instant, black box against typed: a time step. */
     private static final double INSTANT_TOLERANCE = 20.0e-6;
     /** The onshore connection points and the offshore islands' buses. */
     private static final String[] AC_BUSES = {"BANWP", "BANWN", "BASWP", "BASWN", "BOP1", "BON1"};
-    /** After each event, the windows a grid-following black box's powers are not held in: its control records its whole power, the typed
-     * control its DDSRF's positive sequence through its filter. */
-    private static final double TRANSIENT_SECONDS = 0.12;
 
     /** The tolerances of a bench's gaps, pu: the DC nodes' voltages, the offshore stations' powers, the onshore stations'; the AC
      * voltages', relative. */
@@ -105,18 +102,18 @@ class PscadProInterOperaBlackBoxTest {
     @Test
     void theBlackBoxesRideTheThreePhaseFaultAtNwsConnectionPointAsTheirTypedControls() {
         compare(BASE, "interopera-bb-fault-banwp", 1.5, List.of(new BusFault("FNW", "BANWP", "ABC", true, 0.902, EVENT_SECONDS, EVENT_SECONDS + 0.15,
-                FaultClearing.AT_CURRENT_ZERO)), 0.3, 0.45);
+                FaultClearing.AT_CURRENT_ZERO)));
     }
 
     @Test
     void theBlackBoxesShareAPowerStepAsTheirTypedControls() {
-        compare(BASE, "interopera-bb-step-cnwp", 1.5, List.of(new ConverterPowerStep("CNWP", EVENT_SECONDS, 0.1)), 0.3);
+        compare(BASE, "interopera-bb-step-cnwp", 1.5, List.of(new ConverterPowerStep("CNWP", EVENT_SECONDS, 0.1)));
     }
 
     @Test
     void theBlackBoxesLoseThePositivePolesInfeedAsTheirTypedControls() {
         compare(BASE, "interopera-bb-trip-cnep", 1.5, List.of(new ConverterBlocking("CNEP", EVENT_SECONDS), new ConverterBlocking("WNEP1", EVENT_SECONDS),
-                new ConverterBlocking("WNEP2", EVENT_SECONDS)), 0.3);
+                new ConverterBlocking("WNEP2", EVENT_SECONDS)));
     }
 
     /**
@@ -129,12 +126,12 @@ class PscadProInterOperaBlackBoxTest {
     void theBlackBoxesRideOutCableTwosPoleToGroundFaultAsTheirTypedControls() {
         compare(DC_FAULT, "interopera-bb-dc-fault-d2mp", 0.34, List.of(new DcFault("FDC", "D2MP", 0.0, EVENT_SECONDS, SHIFT_SECONDS + 10.0),
                 new DcSwitchOperation("K51P", SHIFT_SECONDS + 0.3025, BreakerAction.OPEN), new DcSwitchOperation("K13P", SHIFT_SECONDS + 0.308,
-                        BreakerAction.OPEN)), 0.3);
+                        BreakerAction.OPEN)));
     }
 
     /** Runs {@code events} on {@code benchName} - its stations typed, then as black boxes - for {@code runEnd} past the run's start from
      * rest, upstream's instants, and checks the gaps. */
-    private static void compare(String benchName, String name, double runEnd, List<? extends EmtEvent> events, double... transients) {
+    private static void compare(String benchName, String name, double runEnd, List<? extends EmtEvent> events) {
         double runEndSeconds = SHIFT_SECONDS + runEnd;
         String[] nodes = DC_FAULT.equals(benchName) ? DC_FAULT_NODES : DC_NODES;
         Tolerances tolerances = DC_FAULT.equals(benchName) ? DC_FAULT_TOLERANCES : BASE_TOLERANCES;
@@ -170,23 +167,21 @@ class PscadProInterOperaBlackBoxTest {
             }
             for (int i = 0; i < converters.size(); i++) {
                 boolean boxed = "all".equals(variant) || forming.get(i) == "offshore".equals(variant);
-                // A grid-following black box's powers, as its control records them, held out of the events' transients only.
-                boolean outOfTransients = boxed && !forming.get(i);
+                // A grid-forming black box's powers through the typed control's measurement lag - a typed station's, recorded through
+                // it already, as they are -; the grid-following stations' the terminal's, instantaneous in both, as upstream's.
+                boolean lagged = boxed && forming.get(i);
                 for (String quantity : List.of("P", "Q")) {
-                    String column = converters.get(i) + "_" + quantity;
+                    String column = converters.get(i) + "_" + quantity + (forming.get(i) ? "" : "T");
                     Worst held = new Worst();
-                    Worst unheld = new Worst();
                     for (double start = SHIFT_SECONDS; start < runEndSeconds - 1.0e-9; start += WINDOW_SECONDS) {
                         double end = start + WINDOW_SECONDS;
-                        // A black box's powers, recorded unfiltered, through the typed control's measurement lag.
-                        double actual = boxed
+                        double actual = lagged
                                 ? blackBox.meanOfFirstOrderLag(column, MEASUREMENT_SECONDS, blackBox.mean(column, 0.0, WINDOW_SECONDS), start, end)
                                 : blackBox.mean(column, start, end);
-                        double gap = Math.abs(actual - typed.mean(column, start, end));
-                        (outOfTransients && inTransient(start, transients) ? unheld : held).add(gap, start);
+                        held.add(Math.abs(actual - typed.mean(column, start, end)), start);
                     }
-                    System.out.printf(Locale.ROOT, "IO3TBB %s %s %s %s %.2e at %.2f s, in transients %.2e at %.2f s (not held)%n", name, variant,
-                            column, boxed ? "box" : "typed", held.gap, held.at, unheld.gap, unheld.at);
+                    System.out.printf(Locale.ROOT, "IO3TBB %s %s %s %s %.2e at %.2f s%n", name, variant, column, boxed ? "box" : "typed",
+                            held.gap, held.at);
                     softly.assertThat(held.gap).as("%s, pu, from %.2f s, %s %s against typed", column, held.at, name, variant)
                             .isLessThan(forming.get(i) ? tolerances.offshore() : tolerances.onshore());
                 }
@@ -214,18 +209,6 @@ class PscadProInterOperaBlackBoxTest {
             }
         }
         softly.assertAll();
-    }
-
-    /** Whether the window from {@code start} overlaps one of the {@link #TRANSIENT_SECONDS} after one of {@code transients}, upstream's
-     * instants. */
-    private static boolean inTransient(double start, double... transients) {
-        for (double instant : transients) {
-            double from = SHIFT_SECONDS + instant;
-            if (start + WINDOW_SECONDS > from + 1.0e-9 && start < from + TRANSIENT_SECONDS - 1.0e-9) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** {@code bus}'s fundamental's magnitude over the window from {@code start}, its three phases' mean, V. */
