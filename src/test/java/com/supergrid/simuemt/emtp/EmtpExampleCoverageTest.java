@@ -105,6 +105,7 @@ class EmtpExampleCoverageTest {
             "createTwoBusNetworkWithBlackBoxMachineAndTypedRegulators",
             "createTwoBusNetworkWithHeldSubtransientMachine",
             "createTwoBusNetworkWithRegulatedSubtransientMachine",
+            "createTwoBusNetworkWithGovernedCondenser",
             "createTwoBusNetworkWithSaturatedMachine",
             "createTwoBusNetworkWithConstantPowerLoad",
             "createTwoBusNetworkWithDisconnectedInjections",
