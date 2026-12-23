@@ -146,6 +146,71 @@ class EmtpVscPlantControlTest {
         softly.assertAll();
     }
 
+    /** EMTHub's PPC, declared as its vendor ships it: EMTP loads VSC2's copy of upstream's measurement wrapper, beside its companion file
+     * and the PPC's win32 binary, which the wrapper loads - never the PPC itself. */
+    @Test
+    void writesThePpcThroughTheMeasurementWrapper(@TempDir Path tempDir) throws IOException {
+        String netlist = Files.readString(EmtpNetlists.write(reactivePowerBench(true), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
+                List.of(new ConverterPowerStep("VSC2", 0.05, -0.1))), StandardCharsets.ISO_8859_1);
+        assertThat(netlist).contains("_cm_dll;VSC2_PCB;").contains("simuemt_meas_VSC2").doesNotContain("ppc_win32.dll");
+        assertThat(tempDir.resolve("simuemt_meas_VSC2.dll")).exists();
+        assertThat(tempDir.resolve("simuemt_meas_VSC2.txt")).content().contains("vendor ppc_win32.dll");
+        assertThat(tempDir.resolve("ppc_win32.dll")).exists();
+    }
+
+    /**
+     * EMTHub's PPC - OpenIPSL's REPCA1 inside an IEEE/CIGRE DLL, sampled every 20 ms - through the measurement wrapper, against the typed
+     * plant control at the values it fixes, regulating its reactive power, both in EMTP through the power step, as upstream holds ATP's
+     * and Xyce's ({@code PlantControlComparisonTest}): every 20 ms mean within 2.5e-5 pu to the step; then 3e-3 on the power, 3.5e-3 on
+     * the reactive power, 8e-4 on the voltage, the PPC a sample apart from the typed control once the step has moved things. Kept in
+     * {@code target/emtp/vsc-ppc-typed} and {@code vsc-ppc}.
+     *
+     * <p>Run 2026-12-23: to the step within 4.9e-7 pu on the power, 3.9e-6 on the reactive power, 1.4e-7 on the voltage; after it 2.0e-3,
+     * 7e-5 and 6e-6 - the power a sample behind the typed control's ramp - where upstream measured ATP and Xyce through the power step
+     * 8.6e-5 on the reactive power and 2.9e-5 on the voltage.
+     */
+    @Test
+    @Tag("emtp")
+    void thePpcRunsAsTheTypedPlantControl() {
+        List<ConverterPowerStep> step = List.of(new ConverterPowerStep("VSC2", STEP_SECONDS, -0.1));
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, RUN_END, FREQUENCY);
+        EmtpOutput typed = EmtpRunner.run(EmtpNetlists.write(reactivePowerBench(false), Path.of("target", "emtp", "vsc-ppc-typed"), settings, step),
+                EmtpSettings.defaults()).output();
+        EmtpOutput ppc = EmtpRunner.run(EmtpNetlists.write(reactivePowerBench(true), Path.of("target", "emtp", "vsc-ppc"), settings, step),
+                EmtpSettings.defaults()).output();
+        Object[][] quantities = {{"control:VSC2_P", 3.0e-3}, {"control:VSC2_Q", 3.5e-3}, {"control:VSC2_VAC", 8.0e-4}};
+        SoftAssertions softly = new SoftAssertions();
+        double[] worstBefore = new double[quantities.length];
+        double[] worstAfter = new double[quantities.length];
+        for (double start = 0.0; start < RUN_END - 1.0e-9; start += 0.02) {
+            boolean before = start + 0.02 < STEP_SECONDS + 1.0e-9;
+            for (int k = 0; k < quantities.length; k++) {
+                String scope = (String) quantities[k][0];
+                double gap = ppc.mean(scope, start, start + 0.02) - typed.mean(scope, start, start + 0.02);
+                double[] worst = before ? worstBefore : worstAfter;
+                worst[k] = Math.max(worst[k], Math.abs(gap));
+                softly.assertThat(gap).as("%s from %.2f s, the PPC less the typed", scope, start)
+                        .isCloseTo(0.0, within(before ? 2.5e-5 : (double) quantities[k][1]));
+            }
+        }
+        for (int k = 0; k < quantities.length; k++) {
+            System.out.printf(Locale.ROOT, "%s: PPC within %.2e of the typed to the step, %.2e after%n", quantities[k][0], worstBefore[k], worstAfter[k]);
+        }
+        softly.assertAll();
+    }
+
+    /** The bench, VSC2's plant control regulating its reactive power at the values EMTHub's PPC fixes ({@code
+     * ExampleNetworks#withReactivePowerRepcAPlantControl}), typed or as the PPC ({@code ExampleNetworks#withBlackBoxPpcPlantControl}). */
+    static Network reactivePowerBench(boolean ppc) {
+        Network network = ExampleNetworks.readVscBench("vsc-monopole-infinite-buses", EmtExtensionsXmlReader::readNetwork);
+        ExampleNetworks.withReactivePowerRepcAPlantControl(network, "VSC2");
+        if (ppc) {
+            ExampleNetworks.withBlackBoxPpcPlantControl(network, "VSC2");
+        }
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
     /** Upstream's infinite-bus bench, VSC2 under REPC_A, preprocessed. */
     static Network bench() {
         return bench(false);
