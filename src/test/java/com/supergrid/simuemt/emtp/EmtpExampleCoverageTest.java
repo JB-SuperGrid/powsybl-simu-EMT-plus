@@ -169,6 +169,8 @@ class EmtpExampleCoverageTest {
             // Upstream's a61e84e5: a WECC PV park, REEC_B and REPC_A, behind its group transformer.
             "createWindAndPvNetwork",
             "createWindAndPvNetworkWithGroupTransformer",
+            // Upstream's WECC type 3 turbine, Dynawo's example, its mechanics and REPC_A.
+            "createWindType3Network",
             "createFourBusNetworkWithThreeWindingsTransformerMagnetizingBranchAndTap",
             "createFourBusNetworkWithPhaseShiftingLegAndWindings",
             "createFourBusNetworkWithPurePhaseShiftingLeg",
