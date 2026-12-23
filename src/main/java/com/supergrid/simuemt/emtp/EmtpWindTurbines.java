@@ -71,11 +71,13 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.step;
  * slew limiter, speed product ({@code PFlag}) and lag, the pitch control WTGPa, the aerodynamics WTGAa and the two-mass drive train
  * WTGTa on the electrical power; Dynawo's limited integrators each state's rate stopped at its bounds.
  *
+ * <p>The power stage, the PLL and the injector's EMF are {@link EmtpInjector}'s, which an SVSMO3 STATCOM shares ({@link EmtpStatcoms}).
+ *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
 final class EmtpWindTurbines {
 
-    private static final double[] PHASE_OFFSETS = {0.0, -2.0 * Math.PI / 3.0, 2.0 * Math.PI / 3.0};
+    static final double[] PHASE_OFFSETS = {0.0, -2.0 * Math.PI / 3.0, 2.0 * Math.PI / 3.0};
 
     private EmtpWindTurbines() {
     }
@@ -180,69 +182,16 @@ final class EmtpWindTurbines {
             double u0 = initial.voltage();
             double id0 = initial.activeCurrent();
             double iq0 = initial.reactiveCurrent();
-            Wt4bLogic.Coupling coupling = Wt4bLogic.injectorCoupling(settings.nominalFrequencyHz(), dt);
-            double ed0 = coupling.directEmf(u0, id0, iq0);
-            double eq0 = coupling.quadratureEmf(0.0, id0, iq0);
             String zero = n("ZERO");
             devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + zero + ";1;1;" + zero + ",", "0,S1,")));
 
-            // The power stage, phase by phase: the bus voltage's probe; behind a breaker if it is blocked, the meter the injector's current is
-            // read on; the coupling reactance and its damping; the EMF, its stand-in in the steady state.
-            double couplingH = Wt4bLogic.INJECTOR_COUPLING_REACTANCE_PU * initial.nominalKv() * initial.nominalKv() / initial.ratedMva() / omega;
-            String star = n("N");
-            String[] v = new String[3];
-            String[] i = new String[3];
-            for (int k = 0; k < 3; k++) {
-                char phase = "abc".charAt(k);
-                String node = phaseNodes[k];
-                v[k] = n("V" + phase);
-                i[k] = n("IM" + phase);
-                devices.add(element("_cI", n("PR" + phase), List.of(node, "", zero, v[k], n("PRI" + phase), n("PRP" + phase)), "-1,1E15,0,0,0,0,>v,0,0,"));
-                String meterBus = node;
-                if (!Double.isNaN(blockingSeconds)) {
-                    meterBus = n("B" + phase);
-                    // From the bus, its forcing switch, opened half a period on whatever its current, a resistance across it; then its breaker
-                    // proper, at its current's first zero or under the margin (Wt4bLogic#BLOCKING_BREAKER_FORCING_PERIODS).
-                    String forcing = n("F" + phase);
-                    double forcingSeconds = Wt4bLogic.blockingBreakerForcingSeconds(blockingSeconds, settings.nominalFrequencyHz());
-                    devices.add(element("_Sw0", n("BRF" + phase), List.of(node, forcing), "-1," + number(NumericalAids.switchingInstant(forcingSeconds, dt))
-                            + ",1000000000,0,0,,1,.1,.001,5,"));
-                    devices.add(element("_RLC", n("BRR" + phase), List.of(node, forcing), number(Wt4bLogic.blockingBreakerOhms(initial)) + ",0,0,0,0,"));
-                    devices.add(element("_Sw0", n("BRK" + phase), List.of(forcing, meterBus), "-1," + number(NumericalAids.switchingInstant(blockingSeconds, dt))
-                            + "," + number(Wt4bLogic.BLOCKING_BREAKER_CURRENT_MARGIN_AMPERES) + ",0,0,,1,.1,.001,5,"));
-                    // Its bus's RC to earth, from the start, as every upstream backend writes it (NumericalAids#WIND_TURBINE_BUS_SNUBBER_F): its
-                    // breaker let go, the bus may be held by nothing but a transformer's winding.
-                    devices.add(element("_RLC", n("SNB" + phase), List.of(node), number(NumericalAids.WIND_TURBINE_BUS_SNUBBER_OHM) + ",0,"
-                            + number(NumericalAids.WIND_TURBINE_BUS_SNUBBER_F) + ",0,0,"));
-                }
-                String measured = n("X" + phase);
-                devices.add(element("_cV", n("MET" + phase), List.of(measured, meterBus, zero, n("MV" + phase), i[k], n("MP" + phase)), "-1,1E15,0,?v,?i,?p,>v,>i,>p,"));
-                String inner = n("K" + phase);
-                String standIn = n("M" + phase);
-                devices.add(element("_RLC", n("LC" + phase), List.of(inner, measured), "0," + number(couplingH) + ",0,0,0,"));
-                devices.add(element("_RLC", n("LCD" + phase), List.of(inner, measured), number(NumericalAids.seriesInductanceDampingOhm(couplingH, dt)) + ",0,0,0,0,"));
-                devices.add(element("_Vsine", n("STD" + phase), List.of(inner, standIn), number(vbpk * Math.hypot(ed0, eq0)) + ","
-                        + number(settings.nominalFrequencyHz()) + "," + number(Math.toDegrees(theta0 + Math.atan2(eq0, ed0) + PHASE_OFFSETS[k])) + ",-1,1E-15,"));
-                devices.add(element("_cV", n("CV" + phase), List.of(standIn, star, n("E" + phase), n("CVV" + phase), n("CVI" + phase), n("CVP" + phase)),
-                        "-1,1E15,0,?v,?i,?p,>v,>i,>p,"));
-            }
-            devices.add(element("_RLC", n("NREF"), List.of(star), number(NumericalAids.BUS_EARTH_REFERENCE_OHM) + ",0,0,0,0,"));
-
-            // The PLL.
-            String theta = n("TH");
+            // The power stage, the PLL on its terminal, the injector's EMF (EmtpInjector).
+            EmtpInjector injector = new EmtpInjector(id, devices, phaseNodes, zero, initial.nominalKv(), initial.ratedMva(), theta0, u0, id0, iq0,
+                    settings, blockingSeconds, Double.isNaN(blockingSeconds) ? Double.NaN : Wt4bLogic.blockingBreakerOhms(initial));
+            injector.powerStage();
+            String theta = injector.pll(pll);
             String vd = n("VD");
             String vq = n("VQ");
-            devices.add(EmtpVoltageSourceConverters.park(vd, vd, v, theta, "COS", vbpk, u0, false));
-            devices.add(EmtpVoltageSourceConverters.park(vq, vq, v, theta, "SIN", vbpk, 0.0, true));
-            String rate = "(" + number(pll.integralGain()) + ")*u[1]";
-            f("XIR", List.of(vq, n("XI")), 0.0, rate + "*(1-" + step("u[2]-(" + number(pll.frequencyMax() - 1.0) + ")") + "*" + step(rate) + "-"
-                    + step("(" + number(pll.frequencyMin() - 1.0) + ")-u[2]") + "*" + step("-" + rate) + ")");
-            integral("XI", n("XIR"), 0.0);
-            // Its frequency deviation, Kp vq plus its integral, bounded too, as upstream's (its df6bfb64, Wt4bModel.Pll).
-            f("WD", List.of(vq, n("XI")), 0.0, "(" + number(omega) + ")*" + clamp("(" + number(pll.proportionalGain()) + ")*u[1]+u[2]",
-                    "(" + number(pll.frequencyMin() - 1.0) + ")", "(" + number(pll.frequencyMax() - 1.0) + ")"));
-            integral("TI", n("WD"), 0.0);
-            f("TH", List.of(n("TI")), theta0, "(" + number(theta0) + ")+(" + number(omega) + ")*t+u[1]");
 
             // The injector's currents, REGC_A's - blocked, times a flag stepping to 0 at its instant -, and the measurements.
             String jd = n("ID");
@@ -374,21 +323,7 @@ final class EmtpWindTurbines {
             f("GQE", List.of(iqCommand, n("IQ"), run, since), 0.0, qRate);
             devices.add(scoped(integrator(n("IQ"), n("IQ"), n("GQE"), 1.0, iq0)));
 
-            // The injector: the voltage through its lag, the current it injects read on its meter, its EMF a step ahead.
-            String vf = lag("VF", vd, u0, Wt4bLogic.INJECTOR_VOLTAGE_TIME_CONSTANT_S);
-            String vg = lag("VG", vq, 0.0, Wt4bLogic.INJECTOR_VOLTAGE_TIME_CONSTANT_S);
-            devices.add(EmtpVoltageSourceConverters.park(n("IMD"), n("IMD"), i, theta, "COS", -ibpk, id0, false));
-            devices.add(EmtpVoltageSourceConverters.park(n("IMQ"), n("IMQ"), i, theta, "SIN", -ibpk, iq0, false));
-            double kp = Wt4bLogic.injectorCurrentGainPu(settings.nominalFrequencyHz());
-            f("ED", List.of(vf, jd, jq, n("IMD")), ed0, "u[1]+(" + number(coupling.resistance()) + ")*u[2]+(" + number(coupling.reactance()) + ")*u[3]+("
-                    + number(kp) + ")*(u[2]-u[4])");
-            f("EQ", List.of(vg, jd, jq, n("IMQ")), eq0, "u[1]+(" + number(coupling.reactance()) + ")*u[2]-(" + number(coupling.resistance()) + ")*u[3]-("
-                    + number(kp) + ")*(u[3]-u[4])");
-            for (int k = 0; k < 3; k++) {
-                double ahead = PHASE_OFFSETS[k] + omega * dt;
-                f("E" + "abc".charAt(k), List.of(n("ED"), n("EQ"), theta), vbpk * (ed0 * Math.cos(theta0 + PHASE_OFFSETS[k]) - eq0 * Math.sin(theta0 + PHASE_OFFSETS[k])),
-                        number(vbpk) + "*(u[1]*COS(u[3]+(" + number(ahead) + "))-u[2]*SIN(u[3]+(" + number(ahead) + ")))");
-            }
+            injector.emf(jd, jq);
             return devices;
         }
 
@@ -651,12 +586,12 @@ final class EmtpWindTurbines {
     }
 
     /** {@code x} within {@code [low, high]}. */
-    private static String clamp(String x, String low, String high) {
+    static String clamp(String x, String low, String high) {
         return max(min(x, high), low);
     }
 
     /** An electrical device: its header - part, name, its pins twice, its nodes - and its data line. */
-    private static EmtpSynchronousMachines.Device element(String part, String name, List<String> nodes, String data) {
+    static EmtpSynchronousMachines.Device element(String part, String name, List<String> nodes, String data) {
         return new EmtpSynchronousMachines.Device(part, List.of(part + ";" + name + ";" + nodes.size() + ";" + nodes.size() + ";" + String.join(",", nodes) + ",", data));
     }
 }
