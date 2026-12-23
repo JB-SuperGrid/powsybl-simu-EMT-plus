@@ -4,15 +4,18 @@
  */
 package com.supergrid.simuemt.emtp;
 
+import com.powsybl.computation.local.LocalComputationManager;
 import com.powsybl.iidm.network.Generator;
 import com.powsybl.iidm.network.Network;
 import com.powsybl.simuemt.extensions.GeneratorModel;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.event.BusFault;
 import com.powsybl.simuemt.extensions.event.ConverterBlocking;
+import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusEmf;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusGeneratorModel;
 import com.powsybl.simuemt.extensions.wind.Wt4bModel;
+import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.pscad.PscadSwitching;
 import com.powsybl.simuemt.testresources.ExampleNetworks;
 import org.assertj.core.api.SoftAssertions;
@@ -30,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 /**
@@ -217,5 +221,66 @@ class EmtpWindTurbineTest {
     /** Upstream's WT4B bench, the load flow run. */
     private static Network bench() {
         return ExampleNetworks.withLoadFlow(ExampleNetworks.createWindTurbineNetwork());
+    }
+
+    /**
+     * The PV park written: REPC_A on its own probes of B2, its group transformer's grid side, in the PLL's frame, its powers and voltage
+     * there recorded; REEC_B's current limits on its commands through their 10 ms lags, its slew-limited power order; its {@code
+     * Plant_pref} stepped by the run's power step; every line within EMTP's 100 characters. A type 3 turbine refused by name.
+     */
+    @Test
+    void writesAPvPark(@TempDir Path tempDir) throws IOException {
+        List<String> lines = Files.readAllLines(EmtpNetlists.write(pvBench(), tempDir, new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
+                List.of(new PowerReferenceStep("PV1", 0.05, -0.1))), StandardCharsets.ISO_8859_1);
+        assertThat(lines).contains("_cI;PV1_HPRa;6;6;B2a,,PV1_ZERO,PV1_Ha,PV1_HPRIa,PV1_HPRPa,")
+                .anyMatch(line -> line.startsWith("_c_fu;PV1_PPP;")).anyMatch(line -> line.startsWith("_c_fu;PV1_WRQO;"))
+                .anyMatch(line -> line.startsWith("_c_fs;PV1_WRPL;")).anyMatch(line -> line.startsWith("_c_fs;PV1_LMD;"))
+                .anyMatch(line -> line.startsWith("_c_fu;PV1_PLM;")).anyMatch(line -> line.startsWith("_c_fu;PV1_HPS;"))
+                .noneMatch(line -> line.startsWith("_c_fu;WT1_HPS;"));
+        assertThat(lines).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
+        assertThatThrownBy(() -> EmtpNetlists.write(pvBench(), tempDir.resolve("wt1"), new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY),
+                List.of(new PowerReferenceStep("WT1", 0.05, -0.1)))).hasMessageContaining("generator 'WT1''s power reference is stepped");
+    }
+
+    /** PV1's powers and voltage at B2, its group transformer's grid side, where its plant control measures them. */
+    private static final List<EmtpVscFaultAgainstPscadTest.Channel> PV_PARK = List.of(
+            new EmtpVscFaultAgainstPscadTest.Channel("PV1_P", "control:PV1_PPP", "PV1_WPP", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("PV1_Q", "control:PV1_PPQ", "PV1_WPQ", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("PV1_V", "control:PV1_PPV", "PV1_WPV", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_P", "control:WT1_P", "WT1_WP", 1.0));
+
+    /**
+     * Upstream's PV park ({@code a61e84e5}, {@code ExampleNetworks#createWindAndPvNetwork}): PV1's {@code Plant_pref} stepped by -0.1 pu,
+     * against PSCAD Professional run live from rest, the inverters let go at 2 s, the step 2 s on from EMTP's; on 5 ms means. Kept in
+     * {@code target/emtp/pv-park-step-pscad} and {@code target/pscad/pv-park-step-pscad}.
+     *
+     * <p>Run 2026-12-23: settled within 8.3e-7 pu of PSCAD's; through the step - P 0.701 down to 0.638 pu 0.43 s on, REPC_A's lag and PI -
+     * within 2.5e-6 pu, WT1 1.8e-7.
+     */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void thePvParksPowerStepRunsInEmtpAsInPscadProfessional() throws IOException {
+        EmtpVscFaultAgainstPscadTest.compare(EmtpWindTurbineTest::pvBench, start -> List.of(new PowerReferenceStep("PV1", start, -0.1)), PV_PARK,
+                "pv-park-step-pscad", 5.0e-3, 1.0e-3, 0.02, false, EmtpVscFaultAgainstPscadTest.PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
+    }
+
+    /** The same through the bench's dip ({@code WIND_TURBINE_DIP}, 20 ohm at B2 for 0.15 s). Run 2026-12-23: settled within 8.3e-7 pu;
+     * through the dip and the recovery PV1's power within 7.0e-3 pu, its reactive power 5.0e-3, its voltage 5.0e-3, WT1's power 2.4e-3. */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void thePvParksDipRunsInEmtpAsInPscadProfessional() throws IOException {
+        BusFault dip = ExampleNetworks.WIND_TURBINE_DIP;
+        EmtpVscFaultAgainstPscadTest.compare(EmtpWindTurbineTest::pvBench, start -> List.of(new BusFault(dip.id(), dip.busId(), "ABC", true,
+                dip.onResistanceOhm(), start, start + dip.openTimeSeconds() - dip.closeTimeSeconds(), dip.clearing())), PV_PARK, "pv-park-dip-pscad",
+                5.0e-3, 1.0e-3, 0.02, false, EmtpVscFaultAgainstPscadTest.PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
+    }
+
+    /** The wind and PV bench, its PV park's group transformer made explicit, as the pipeline writes it. */
+    private static Network pvBench() {
+        Network network = ExampleNetworks.createWindAndPvNetwork();
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
     }
 }
