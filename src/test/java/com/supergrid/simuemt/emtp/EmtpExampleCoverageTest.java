@@ -171,6 +171,8 @@ class EmtpExampleCoverageTest {
             "createWindAndPvNetworkWithGroupTransformer",
             // Upstream's WECC type 3 turbine, Dynawo's example, its mechanics and REPC_A.
             "createWindType3Network",
+            // Upstream's SVSMO3, WECC's STATCOM, on the WT4B's injector.
+            "createTwoBusNetworkWithSvsmo3",
             "createFourBusNetworkWithThreeWindingsTransformerMagnetizingBranchAndTap",
             "createFourBusNetworkWithPhaseShiftingLegAndWindings",
             "createFourBusNetworkWithPurePhaseShiftingLeg",

@@ -47,12 +47,15 @@ final class EmtpStaticVarCompensators {
 
     /** Why {@code svc} cannot be written yet - empty if it can. */
     static List<String> unsupportedReasons(StaticVarCompensator svc) {
-        return svc.getExtension(StaticVarCompensatorModel.class) instanceof Svc1Model ? List.of()
-                : List.of("its model but SVC1 is not written yet");
+        return svc.getExtension(StaticVarCompensatorModel.class) instanceof Svc1Model || EmtpStatcoms.isStatcom(svc) ? List.of()
+                : List.of("its model is neither SVC1 nor SVSMO3");
     }
 
     /** {@code svc}'s devices on its bus's phases {@code phaseNodes}, its bus displaced by {@code offsetDegrees} - its vector group's. */
     static List<EmtpSynchronousMachines.Device> svc(StaticVarCompensator svc, String[] phaseNodes, double offsetDegrees, EmtpSimulationSettings settings) {
+        if (EmtpStatcoms.isStatcom(svc)) {
+            return EmtpStatcoms.statcom(svc, phaseNodes, offsetDegrees, settings);
+        }
         Svc1Model model = (Svc1Model) svc.getExtension(StaticVarCompensatorModel.class);
         Svc1InitialState initial = Svc1InitialState.of(svc, model);
         Bus bus = svc.getTerminal().getBusBreakerView().getBus();
