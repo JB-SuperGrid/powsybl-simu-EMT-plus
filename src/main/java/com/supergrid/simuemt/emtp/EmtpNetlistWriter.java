@@ -216,7 +216,7 @@ public final class EmtpNetlistWriter {
                         : !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null
                         && !(BlackBoxModels.coversGovernor(stepped) && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU))) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written,"
-                            + " a black-box governor reading its deviation or a PV park's plant control");
+                            + " a black-box governor reading its deviation, a WECC plant control or a type 3 turbine's torque control");
                 } else if (events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(step.generatorId())).count() > 1) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped more than once");
                 }

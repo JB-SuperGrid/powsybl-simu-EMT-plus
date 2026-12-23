@@ -14,6 +14,7 @@ import com.powsybl.simuemt.extensions.event.ConverterBlocking;
 import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusEmf;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusGeneratorModel;
+import com.powsybl.simuemt.extensions.wind.Wt3Model;
 import com.powsybl.simuemt.extensions.wind.Wt4bModel;
 import com.powsybl.simuemt.preprocessing.EmtNetworkPreprocessor;
 import com.powsybl.simuemt.pscad.PscadSwitching;
@@ -275,6 +276,99 @@ class EmtpWindTurbineTest {
         EmtpVscFaultAgainstPscadTest.compare(EmtpWindTurbineTest::pvBench, start -> List.of(new BusFault(dip.id(), dip.busId(), "ABC", true,
                 dip.onResistanceOhm(), start, start + dip.openTimeSeconds() - dip.closeTimeSeconds(), dip.clearing())), PV_PARK, "pv-park-dip-pscad",
                 5.0e-3, 1.0e-3, 0.02, false, EmtpVscFaultAgainstPscadTest.PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
+    }
+
+    /**
+     * A type 3 turbine written: its mechanics - torque control, pitch control, aerodynamics, drive train - their speeds and pitch recorded;
+     * with its plant control, the torque control on REPC_A's reference, frozen under its Vfrz; without, on the load flow's power, stepped by
+     * the run's power step, REEC_A's lag fed the speed's product with PFlag; every line within EMTP's 100 characters.
+     */
+    @Test
+    void writesATypeThreeTurbine(@TempDir Path tempDir) throws IOException {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(TIME_STEP, 0.1, FREQUENCY);
+        List<String> plant = Files.readAllLines(EmtpNetlists.write(typeThreeBench(ExampleNetworks.createWindType3Network()), tempDir.resolve("plant"),
+                settings, List.of(new PowerReferenceStep("WT1", 0.05, -0.1))), StandardCharsets.ISO_8859_1);
+        assertThat(plant).anyMatch(line -> line.startsWith("_c_fu;WT1_3MWG;")).anyMatch(line -> line.startsWith("_c_fu;WT1_3TP;"))
+                .anyMatch(line -> line.startsWith("_c_fu;WT1_3QXR;") && line.contains("WT1_WRPZ")).anyMatch(line -> line.startsWith("_c_fu;WT1_HPS;"))
+                .noneMatch(line -> line.startsWith("_c_fu;WT1_3PR0;"));
+        assertThat(plant).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
+        List<String> alone = Files.readAllLines(EmtpNetlists.write(typeThreeBench(typeThreeWithoutPlantControl(false, true)), tempDir.resolve("alone"),
+                settings, List.of(new PowerReferenceStep("WT1", 0.05, -0.1))), StandardCharsets.ISO_8859_1);
+        assertThat(alone).anyMatch(line -> line.startsWith("_c_fu;WT1_3PR0;")).anyMatch(line -> line.startsWith("_c_fu;WT1_3QXR;") && line.contains("WT1_FRT"))
+                .anyMatch(line -> line.startsWith("_c_fu;WT1_PRN;") && line.contains("WT1_3MWG")).noneMatch(line -> line.contains("WT1_WRP"));
+        assertThat(alone).filteredOn(line -> !line.startsWith("!")).allMatch(line -> line.length() <= EmtpNetlistWriter.MAX_LINE);
+    }
+
+    /** WT1's speeds, pitch (degrees) and powers at its terminal. */
+    private static final List<EmtpVscFaultAgainstPscadTest.Channel> TYPE_THREE = List.of(
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_WG", "control:WT1_3MWG", "WT1_W3G", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_WT", "control:WT1_3MWT", "WT1_W3T", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_PITCH", "control:WT1_3TP", "WT1_W3P", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_P", "control:WT1_P", "WT1_WP", 1.0),
+            new EmtpVscFaultAgainstPscadTest.Channel("WT1_Q", "control:WT1_Q", "WT1_WQ", 1.0));
+
+    /**
+     * Upstream's type 3 turbine on Dynawo's example ({@code ExampleNetworks#createWindType3Network}), REPC_A's {@code Plant_pref} stepped
+     * by -0.1 pu, against PSCAD Professional run live from rest, the turbine let go at 2 s, the step 4.2 s on from EMTP's - upstream's
+     * {@code PscadWt3Test}'s shift, the drive train's swing its release leaves died out by then; on 5 ms means.
+     *
+     * <p>Run 2026-12-23: within 2.9e-4 pu on the speeds, 8.8e-4 degree on the pitch, 1.0e-4 pu on P, 2.9e-6 on Q, before the step as after -
+     * what PSCAD's release leaves; P 0.70 down to 0.65 pu 0.35 s on, the generator speeding up to 0.709.
+     */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void theTypeThreeTurbinesPlantStepRunsInEmtpAsInPscadProfessional() throws IOException {
+        EmtpVscFaultAgainstPscadTest.compare(() -> typeThreeBench(ExampleNetworks.createWindType3Network()),
+                start -> List.of(new PowerReferenceStep("WT1", start, -0.1)), TYPE_THREE, "wt3-plant-step-pscad", 5.0e-3, 1.0e-3, 0.02, false,
+                TYPE_THREE_PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
+    }
+
+    /** The same turbine without a plant control, its torque control still on the power, REEC_A's PFlag off: its torque control's own
+     * reference, the load flow's power, stepped by -0.1 pu. Run 2026-12-23: P 0.70 down to 0.60 pu, the generator up to 0.727 pu; within
+     * 1.0e-4 pu on P, 8e-6 on the speeds, 4.7e-5 degree on the pitch. */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void theTypeThreeTurbinesTorqueStepRunsInEmtpAsInPscadProfessional() throws IOException {
+        EmtpVscFaultAgainstPscadTest.compare(() -> typeThreeBench(typeThreeWithoutPlantControl(true, false)),
+                start -> List.of(new PowerReferenceStep("WT1", start, -0.1)), TYPE_THREE, "wt3-step-pscad", 5.0e-3, 1.0e-3, 0.02, false,
+                TYPE_THREE_PSCAD_SHIFT, PscadSwitching.INTERPOLATED);
+    }
+
+    /**
+     * Upstream's {@code PscadWt3Test#withoutPlantControl}: the torque control on the speed, REEC_A's PFlag set - which Dynawo's start
+     * leaves off its steady state, its power order's lag fed {@code p0 w0} for {@code p0}: the turbine drifts from the start, in every
+     * backend. PSCAD's instants 2 s on from EMTP's - its release -, for both to be as far along their drift. Run 2026-12-23: P 0.60 pu, the
+     * generator at 0.735 pu, the pitch at -0.24 degree 0.25 s on; within 1.4e-5 pu on P, 4.7e-6 on the speeds, 1e-5 degree on the pitch.
+     */
+    @Test
+    @Tag("emtp")
+    @Tag("pscad")
+    void theTypeThreeTurbinesSpeedControlDriftsInEmtpAsInPscadProfessional() throws IOException {
+        EmtpVscFaultAgainstPscadTest.compare(() -> typeThreeBench(typeThreeWithoutPlantControl(false, true)), start -> List.of(), TYPE_THREE,
+                "wt3-speed-pscad", 5.0e-3, 1.0e-3, 0.02, false, 2.0, PscadSwitching.INTERPOLATED);
+    }
+
+    /** PSCAD's shift on a type 3 turbine, upstream's {@code PscadWt3Test#SHIFT_SECONDS}. */
+    private static final double TYPE_THREE_PSCAD_SHIFT = 4.2;
+
+    private static Network typeThreeBench(Network network) {
+        EmtNetworkPreprocessor.preprocess(network, LocalComputationManager.getDefault());
+        return network;
+    }
+
+    /** Dynawo's example without its plant control, its torque control on the power or the speed, REEC_A's PFlag as given. */
+    private static Network typeThreeWithoutPlantControl(boolean powerControl, boolean speedDependentPower) {
+        Network network = ExampleNetworks.createWindType3Network();
+        Wt3Model model = ExampleNetworks.wt3DynawoExample(33.0);
+        Wt3Model.TorqueControl torque = model.getTorqueControl();
+        network.getGenerator("WT1").removeExtension(GeneratorModel.class);
+        network.getGenerator("WT1").addExtension(GeneratorModel.class, new Wt3Model(model.getElectricalControl(), speedDependentPower, model.getGeneratorConverter(),
+                model.getPll(), model.getDriveTrain(), model.getAerodynamics(), model.getPitchControl(), new Wt3Model.TorqueControl(powerControl,
+                torque.proportionalGain(), torque.integralGain(), torque.powerFilterTimeConstant(), torque.speedReferenceTimeConstant(), torque.torqueMax(),
+                torque.torqueMin(), torque.speedReference()), null, null, null));
+        return network;
     }
 
     /** The wind and PV bench, its PV park's group transformer made explicit, as the pipeline writes it. */

@@ -12,6 +12,7 @@ import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
 import com.powsybl.simuemt.extensions.solar.PvModel;
 import com.powsybl.simuemt.extensions.wind.WeccInverter;
 import com.powsybl.simuemt.extensions.wind.WeccPlantInitialState;
+import com.powsybl.simuemt.extensions.wind.Wt3Model;
 import com.powsybl.simuemt.extensions.wind.Wt4bInitialState;
 import com.powsybl.simuemt.extensions.wind.Wt4bLogic;
 import com.powsybl.simuemt.extensions.wind.Wt4bModel;
@@ -63,7 +64,12 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.step;
  * through their 10 ms lags ({@link PvModel#CURRENT_LIMIT_INPUT_TIME_CONSTANT_S}), its injection whatever the ride-through, its active power
  * order the plant control's through Dynawo's slew rate limiter and {@code tPord}, frozen through a dip, within {@code [PMin, PMax]}; its
  * plant control REPC_A ({@link EmtpPlantControls}) on its group transformer's grid side, probed there, in the PLL's frame, its {@code
- * Plant_pref} stepped by a {@code PowerReferenceStep}. A type 3 turbine is refused by name.
+ * Plant_pref} stepped by a {@code PowerReferenceStep}.
+ *
+ * <p>A WECC type 3 turbine ({@link Wt3Model}, upstream's) the same way, REEC_A's power order its mechanics', as upstream's {@code
+ * AtpWt3Writer} writes them: the torque control WTGQa on the plant control's reference - or the load flow's power, stepped -, REEC_A's
+ * slew limiter, speed product ({@code PFlag}) and lag, the pitch control WTGPa, the aerodynamics WTGAa and the two-mass drive train
+ * WTGTa on the electrical power; Dynawo's limited integrators each state's rate stopped at its bounds.
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -85,17 +91,14 @@ final class EmtpWindTurbines {
 
     /** Why {@code generator}'s WECC inverter cannot be written yet - empty if it can. */
     static List<String> unsupportedReasons(Generator generator) {
-        List<String> reasons = new ArrayList<>();
-        if (WeccInverter.of(generator).isTypeThree()) {
-            reasons.add("a WECC type 3 wind turbine is not written by the EMTP backend yet");
-        }
-        return reasons;
+        return new ArrayList<>();
     }
 
-    /** Whether {@code generator}'s power reference can be stepped: a PV park's {@code Plant_pref}. */
+    /** Whether {@code generator}'s power reference can be stepped: a plant control's {@code Plant_pref}, or a type 3 turbine's torque
+     * control's reference. */
     static boolean takesPowerReferenceStep(Generator generator) {
         WeccInverter inverter = WeccInverter.of(generator);
-        return inverter != null && inverter.hasPlantControl() && !inverter.isTypeThree();
+        return inverter != null && (inverter.hasPlantControl() || inverter.isTypeThree());
     }
 
     /** {@code generator}'s devices on its bus's phases {@code phaseNodes}, its plant control's on {@code plantPhaseNodes} - its group
@@ -343,8 +346,7 @@ final class EmtpWindTurbines {
                 f("IJ", List.of(frt, injection), 0.0, "u[1]*u[2]");
             }
             String iqCommand = f("IC", List.of(iqBase, n("IJ"), iqMax), iq0, clamp("u[1]+u[2]", "-u[3]", "u[3]"));
-            String order = plantReferences == null ? f("PO", List.of(zero), logic.activePowerOrder(), number(logic.activePowerOrder()) + "+0*u[1]")
-                    : activePowerOrder(reecB, plantReferences[0], run);
+            String order = order(reec, plantReferences, zero, frt, run);
             String idCommand = f("IDC", List.of(uf, ipMax, order), id0, clamp("u[3]/(" + floored + ")", "0", "u[2]"));
 
             // REGC_A: the active current's lag, its rise at most Rrpwr, within the low voltage power logic's limit if on.
@@ -431,15 +433,158 @@ final class EmtpWindTurbines {
          * #SLEW_TIME_CONSTANT_S}, within {@code [DPMin, DPMax]} -, then its lag {@code tPord} frozen during a ride-through ({@code
          * running} 0), then {@code [PMin, PMax]}.
          */
-        private String activePowerOrder(PvModel.ElectricalControl reec, String pRef, String running) {
+        private String activePowerOrder(Wt4bModel.ElectricalControl reec, String pRef, String running) {
+            return activePowerOrder(reec, pRef, running, null, 1.0);
+        }
+
+        /** The same, a type 3 turbine's with {@code PFlag} its slew limiter's output times the generator's speed {@code speed} - {@code
+         * null} without -, {@code speed0} at the load flow; {@code <id>_PRD} the order before {@code [PMin, PMax]}. */
+        private String activePowerOrder(Wt4bModel.ElectricalControl reec, String pRef, String running, String speed, double speed0) {
             double p0 = initial.activePower();
             f("PSE", List.of(pRef, n("PSL")), 0.0, clamp("(u[1]-u[2])/" + number(SLEW_TIME_CONSTANT_S), number(reec.activePowerRateMin()),
                     number(reec.activePowerRateMax())));
             integral("PSL", n("PSE"), p0);
-            f("PRN", List.of(running, n("PSL"), n("PRD")), 0.0, "u[1]*(u[2]-u[3])/" + number(reec.activePowerOrderTimeConstant()));
+            String tPord = number(reec.activePowerOrderTimeConstant());
+            if (speed == null) {
+                f("PRN", List.of(running, n("PSL"), n("PRD")), 0.0, "u[1]*(u[2]-u[3])/" + tPord);
+            } else {
+                // Dynawo's start, as upstream's: the lag's input p0 w0 against its output p0.
+                f("PRN", List.of(running, n("PSL"), n("PRD"), speed), (p0 * speed0 - p0) / reec.activePowerOrderTimeConstant(),
+                        "u[1]*(u[2]*u[4]-u[3])/" + tPord);
+            }
             integral("PRD", n("PRN"), p0);
             return f("PLM", List.of(n("PRD")), Math.min(Math.max(p0, reec.activePowerMin()), reec.activePowerMax()), clamp("u[1]",
                     number(reec.activePowerMin()), number(reec.activePowerMax())));
+        }
+
+        /** The active power order: a type 3 turbine's mechanics', the plant control's through REEC_B's slew and lag, or the load flow's. */
+        private String order(Wt4bModel.ElectricalControl reec, String[] plantReferences, String zero, String frt, String run) {
+            if (model.isTypeThree()) {
+                return typeThreeOrder(reec, plantReferences, zero, frt, run);
+            }
+            if (plantReferences == null) {
+                return f("PO", List.of(zero), logic.activePowerOrder(), number(logic.activePowerOrder()) + "+0*u[1]");
+            }
+            return activePowerOrder(reec, plantReferences[0], run);
+        }
+
+        /**
+         * A type 3 turbine's active power order, its mechanics' ({@link Wt3Model}, upstream's {@code AtpWt3Writer}): the torque control on
+         * the plant control's reference, frozen under REPC_A's {@code Vfrz}, or on the load flow's power, stepped by the run's power step,
+         * frozen during a ride-through ({@code frt}); REEC_A's order of its reference; the pitch control, the aerodynamics, the two-mass
+         * drive train on the electrical power. The speeds and the pitch recorded ({@code control:<id>_3MWG}, {@code _3MWT}, {@code _3TP}).
+         */
+        private String typeThreeOrder(Wt4bModel.ElectricalControl reec, String[] plantReferences, String zero, String frt, String running) {
+            Wt3Model wt3 = model.typeThree();
+            double p0 = initial.activePower();
+            String pRef0;
+            String freeze;
+            if (plantReferences != null) {
+                pRef0 = plantReferences[0];
+                freeze = n("WRPZ");
+            } else {
+                String stepped = step == null ? "+0*u[1]" : "+0*u[1]+(" + number(step.deltaPu()) + ")*" + step("t-("
+                        + number(NumericalAids.switchingInstant(step.timeSeconds(), settings.timeStepSeconds())) + ")");
+                pRef0 = f("3PR0", List.of(zero), p0, "(" + number(p0) + ")" + stepped);
+                freeze = frt;
+            }
+            Wt3Model.TorqueControl tc = wt3.getTorqueControl();
+            Wt3Model.PitchControl pc = wt3.getPitchControl();
+            Wt3Model.DriveTrain drive = wt3.getDriveTrain();
+            Wt3Model.Aerodynamics aero = wt3.getAerodynamics();
+            double omega0 = wt3.initialSpeed(p0);
+            double theta0 = aero.initialPitch();
+            double torque0 = p0 / omega0;
+            String wg = n("3MWG");
+            String wt = n("3MWT");
+            String pe = n("P");
+
+            // WTGQa: the speed reference of the filtered power; the PI on the power (TFlag) or the speed, its integrator within [TeMin,
+            // TeMax] and frozen; the reference the generator's speed times its torque.
+            String pf = lag("3QPF", pe, p0, tc.powerFilterTimeConstant());
+            String wref = lag("3QWR", speedTable(tc.speedReference(), pf, p0, omega0), omega0, tc.speedReferenceTimeConstant());
+            String error = tc.powerControl() ? f("3QE", List.of(pRef0, pf, wg), 0.0, "(u[1]-u[2])/u[3]") : f("3QE", List.of(wg, wref), 0.0, "u[1]-u[2]");
+            f("3QXR", List.of(error, freeze), 0.0, "(" + number(tc.integralGain()) + ")*u[1]*(1-u[2])");
+            String torqueIntegral = limitedIntegral("3QX", n("3QXR"), tc.torqueMin(), tc.torqueMax(), torque0);
+            String torque = f("3QT", List.of(torqueIntegral, error), Math.min(Math.max(torque0, tc.torqueMin()), tc.torqueMax()),
+                    clamp("u[1]+(" + number(tc.proportionalGain()) + ")*u[2]", number(tc.torqueMin()), number(tc.torqueMax())));
+            String pRef = f("3QPR", List.of(wg, torque), p0, "u[1]*u[2]");
+
+            // REEC_A: its slew rate limiter, times the generator's speed with PFlag, through its lag tPord frozen during a ride-through: the
+            // order the pitch control reads; then [PMin, PMax].
+            String limitedOrder = activePowerOrder(reec, pRef, running, wt3.isSpeedDependentPower() ? wg : null, omega0);
+            String order = n("PRD");
+
+            // WTGPa: the power's PI on Pord - Pref and the speed's on wt - wref + Kcc (Pord - Pref), each integrator and output within
+            // [ThetaMin, ThetaMax]; their sum through a lag rate limited to [ThetaRMin, ThetaRMax], its output bounded - its integrator not.
+            String amin = number(pc.angleMin());
+            String amax = number(pc.angleMax());
+            String powerError = f("3TPE", List.of(order, pRef), 0.0, "u[1]-u[2]");
+            f("3TCR", List.of(powerError), 0.0, "(" + number(pc.powerIntegralGain()) + ")*u[1]");
+            String powerIntegral = limitedIntegral("3TC", n("3TCR"), pc.angleMin(), pc.angleMax(), 0.0);
+            double powerPitch0 = Math.min(Math.max(0.0, pc.angleMin()), pc.angleMax());
+            String powerPitch = f("3TC", List.of(powerIntegral, powerError), powerPitch0, clamp("u[1]+(" + number(pc.powerProportionalGain()) + ")*u[2]",
+                    amin, amax));
+            String speedError = f("3TWE", List.of(wt, wref, powerError), 0.0, "u[1]-u[2]+(" + number(pc.crossCompensationGain()) + ")*u[3]");
+            f("3TWR", List.of(speedError), 0.0, "(" + number(pc.speedIntegralGain()) + ")*u[1]");
+            String speedIntegral = limitedIntegral("3TW", n("3TWR"), pc.angleMin(), pc.angleMax(), theta0);
+            double speedPitch0 = Math.min(Math.max(theta0, pc.angleMin()), pc.angleMax());
+            String speedPitch = f("3TW", List.of(speedIntegral, speedError), speedPitch0, clamp("u[1]+(" + number(pc.speedProportionalGain()) + ")*u[2]",
+                    amin, amax));
+            double pitch0 = speedPitch0;
+            String pitch = recorded("3TP", List.of(n("3TX")), pitch0, clamp("u[1]", amin, amax));
+            double pitchRate0 = (speedPitch0 + powerPitch0 - pitch0) / pc.timeConstant();
+            f("3TS", List.of(speedPitch, powerPitch, pitch), Math.min(Math.max(pitchRate0, pc.rateMin()), pc.rateMax()), clamp("(u[1]+u[2]-u[3])/"
+                    + number(pc.timeConstant()), number(pc.rateMin()), number(pc.rateMax())));
+            integral("3TX", n("3TS"), theta0);
+
+            // WTGAa: Pm = Pm0 - Ka theta (theta - theta0), Pm0 the load flow's power.
+            String pm = f("3AP", List.of(pitch), p0 - aero.gain() * pitch0 * (pitch0 - theta0), "(" + number(p0) + ")-(" + number(aero.gain())
+                    + ")*u[1]*(u[1]-(" + number(theta0) + "))");
+
+            // WTGTa: the two masses' speed deviations and the shaft's twist, from the speed reference at the load flow's power.
+            String twist = n("3MPH");
+            String dwt = n("3MDT");
+            String dwg = n("3MDG");
+            String shaft = f("3MSH", List.of(twist, dwt, dwg), torque0, "(" + number(drive.shaftStiffness()) + ")*u[1]+(" + number(drive.shaftDamping())
+                    + ")*(u[2]-u[3])");
+            f("3DTN", List.of(pm, wt, shaft), 0.0, "(u[1]/u[2]-u[3])/" + number(2.0 * drive.turbineInertia()));
+            integral("3MDT", n("3DTN"), 0.0);
+            f("3DGN", List.of(shaft, pe, wg), 0.0, "(u[1]-u[2]/u[3])/" + number(2.0 * drive.generatorInertia()));
+            integral("3MDG", n("3DGN"), 0.0);
+            f("3PHN", List.of(dwt, dwg), 0.0, "u[1]-u[2]");
+            integral("3MPH", n("3PHN"), torque0 / drive.shaftStiffness());
+            recorded("3MWT", List.of(dwt), omega0, "(" + number(omega0) + ")+u[1]");
+            recorded("3MWG", List.of(dwg), omega0, "(" + number(omega0) + ")+u[1]");
+            return limitedOrder;
+        }
+
+        /** Dynawo's {@code LimitedIntegrator} {@code <id>_<code>X} of {@code rate} from {@code state0}: the rate stopped while the state is
+         * at {@code hi} or {@code lo} and pushes it past. */
+        private String limitedIntegral(String code, String rate, double lo, double hi, double state0) {
+            String state = n(code + "X");
+            f(code + "N", List.of(rate, state), 0.0, "u[1]*(1-" + step("u[2]-(" + number(hi) + ")") + "*" + step("u[1]") + "-" + step("(" + number(lo)
+                    + ")-u[2]") + "*" + step("-u[1]") + ")");
+            return integral(code + "X", n(code + "N"), state0);
+        }
+
+        /** The torque control's speed reference of {@code power}: linear between its points, extrapolated from the end segments, as
+         * {@link Wt3Model.TorqueControl#speedAt} - the first segment's line plus each knot's change of slope past it. */
+        private String speedTable(List<Wt3Model.SpeedPoint> points, String power, double p0, double speed0) {
+            List<String> inputs = new ArrayList<>(List.of(power));
+            double slope = slope(points, 1);
+            StringBuilder expression = new StringBuilder("(" + number(points.getFirst().speed() - slope * points.getFirst().power()) + ")+("
+                    + number(slope) + ")*u[1]");
+            for (int k = 1; k < points.size() - 1; k++) {
+                double change = slope(points, k + 1) - slope(points, k);
+                if (change == 0.0) {
+                    continue;
+                }
+                double knot = points.get(k).power();
+                inputs.add(f("3QK" + k, List.of(power), Math.max(p0 - knot, 0.0), max("u[1]-(" + number(knot) + ")", "0")));
+                expression.append("+(").append(number(change)).append(")*u[").append(inputs.size()).append("]");
+            }
+            return f("3QSP", inputs, speed0, expression.toString());
         }
 
         /**
@@ -489,6 +634,12 @@ final class EmtpWindTurbines {
             }
             return f(code, inputs, Wt4bModel.ElectricalControl.limitAt(points, initial.voltage()), sum.toString());
         }
+    }
+
+    private static double slope(List<Wt3Model.SpeedPoint> points, int k) {
+        Wt3Model.SpeedPoint low = points.get(k - 1);
+        Wt3Model.SpeedPoint high = points.get(k);
+        return (high.speed() - low.speed()) / (high.power() - low.power());
     }
 
     private static String min(String a, String b) {
