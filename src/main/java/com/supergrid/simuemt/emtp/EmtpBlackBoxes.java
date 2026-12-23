@@ -627,6 +627,84 @@ final class EmtpBlackBoxes {
     }
 
     /**
+     * The black box of {@code converter}'s plant control - upstream's {@code repc_a.dll}, beside its typed grid-following control -, as
+     * upstream's ATP writes it ({@code AtpPlantControlWriter#writeBlackBox}): fed the bus's phase voltages {@code v}, the converter's
+     * currents {@code read} - per unit of {@code currentBase} into it -, and the run's {@code powerStep} on its power, each in the
+     * binary's unit and direction; started on the load flow, phase a's angle a step back as every DLL of this backend reads the bus
+     * ({@link #converterControl}). Its references, out of the converter, the load flow's until its first call; handed on in the load
+     * convention of the outer loops: {@code <id>_RPOP} and {@code <id>_RPOQ}.
+     */
+    static String[] plantControl(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
+                                 String[] v, String[] read, double currentBase, double angle0, double omega, double timeStepSeconds,
+                                 ConverterPowerStep powerStep) {
+        BlackBoxModel<VoltageSourceConverter> model = BlackBoxModels.plantControl(converter);
+        double vbpk = initial.peakPhaseVoltageBase();
+        double ibpk = initial.peakPhaseCurrentBase();
+        double angle = angle0 - omega * timeStepSeconds;
+        List<String> inputs = new ArrayList<>();
+        for (BlackBoxSignal input : model.getInputs()) {
+            String pin = id + "_PC" + input.port();
+            if (input.isConstant()) {
+                devices.add(constant(pin, input.constant()));
+                inputs.add(pin);
+                continue;
+            }
+            if (input.quantity() == BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU) {
+                // The run's step on the converter's power, load convention, in the binary's direction.
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(id + "_ZERO"), 0.0, "(" + number(input.sign()) + ")*(0"
+                        + EmtpVoltageSourceConverters.powerStepTerm(powerStep, timeStepSeconds) + ")+0*u[1]"));
+                inputs.add(pin);
+                continue;
+            }
+            int phase = switch (input.quantity()) {
+                case TERMINAL_VOLTAGE_A_PU, CONVERTER_CURRENT_A_PU -> 0;
+                case TERMINAL_VOLTAGE_B_PU, CONVERTER_CURRENT_B_PU -> 1;
+                case TERMINAL_VOLTAGE_C_PU, CONVERTER_CURRENT_C_PU -> 2;
+                default -> throw new PowsyblException("SimuEmt Plus: converter '" + converter.getId() + "': input '" + input.port() + "' reads "
+                        + input.quantity() + ", which EMTP does not feed a black-box plant control");
+            };
+            double offset = -2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase);
+            if (input.quantity().name().startsWith("TERMINAL_VOLTAGE")) {
+                double divisor = input.unit().divisor(vbpk, 1.0e3);
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(v[phase]), input.sign() * initial.terminalVoltage() * vbpk / divisor
+                        * Math.cos(angle0 + offset), "u[1]*(" + number(input.sign() / divisor) + ")"));
+            } else {
+                double divisor = input.unit().divisor(ibpk, 1.0e3);
+                devices.add(EmtpSynchronousMachines.function(pin, pin, List.of(read[phase]), input.sign() * ibpk / divisor
+                        * Math.hypot(initial.directCurrent(), initial.quadratureCurrent())
+                        * Math.cos(angle0 + Math.atan2(initial.quadratureCurrent(), initial.directCurrent()) + offset),
+                        "u[1]*(" + number(input.sign() * Math.signum(currentBase) / divisor) + ")"));
+            }
+            inputs.add(pin);
+        }
+        List<Double> initialValues = model.getInitialValues().stream()
+                .map(initialValue -> BlackBoxModels.plantControlInitialValue(initialValue.quantity(), initial, angle)).toList();
+        String activeOut = id + "_RPBP";
+        String reactiveOut = id + "_RPBQ";
+        List<String> outputs = new ArrayList<>();
+        List<Double> initialOutputs = new ArrayList<>();
+        int unread = 0;
+        for (BlackBoxSignal output : model.getOutputs()) {
+            if (output.isUnread()) {
+                outputs.add(id + "_PCU" + unread++);
+                initialOutputs.add(0.0);
+                continue;
+            }
+            boolean active = output.quantity() == BlackBoxQuantity.PLANT_ACTIVE_POWER_REFERENCE_PU;
+            outputs.add(active ? activeOut : reactiveOut);
+            initialOutputs.add(active ? -initial.activePower() : -initial.reactivePower());
+        }
+        devices.add(instance(id + "_PCB", model, converterDll(converter, model, initial, angle, omega), outputs, initialOutputs, inputs, initialValues));
+        String activePower = id + "_RPOP";
+        String reactivePower = id + "_RPOQ";
+        devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(activePower, activePower, List.of(activeOut), initial.activePower(),
+                "-u[1]")));
+        devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(reactivePower, reactivePower, List.of(reactiveOut),
+                initial.reactivePower(), "-u[1]")));
+        return new String[] {activePower, reactivePower};
+    }
+
+    /**
      * The pin the DLL writes {@code output} on: {@code pin} itself when it gives it per unit in this project's direction ({@code factor}
      * 1, {@code BlackBoxModels#converterOutputPerUnit}), else a raw pin of its own, {@code <id>_BX<port>}, brought back onto {@code pin}
      * by a function multiplying it by {@code factor} - added to {@code perUnit}, starting on {@code initial}.
