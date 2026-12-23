@@ -278,7 +278,7 @@ class EmtpExampleCoverageTest {
                 SETTINGS)).hasMessageContaining("is neither an infinite bus nor a synchronous machine");
         assertThatThrownBy(() -> EmtpNetlistWriter.write(ready(example("vsc-monopole-infinite-buses-2-described-transformers")),
                 tempDir.resolve("described"), SETTINGS)).as("the input network, its converters describing their transformers")
-                .hasMessageContaining("the intermediate network completes the converters and PV parks [VSC1, VSC2]")
+                .hasMessageContaining("the intermediate network completes the converters and plants [VSC1, VSC2]")
                 .hasMessageContaining("write it from its intermediate network (load flow 2)");
     }
 
