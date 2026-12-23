@@ -356,15 +356,14 @@ class EmtpVoltageSourceConverterTest {
                 "_D0;VSC2_CDIE;2;2;VSC2_CL," + ret + ",", "_RLC;VSC2_CDRE;2;2;VSC2_CE,VSC2_CL,").noneMatch(l -> l.startsWith("_RLC;VSC1_CDC2;2;2;VSC1_MID,VSC1_CE"));
     }
 
-    /** A converter under EMTHub's PPC, read through upstream's measurement wrapper, refused by name - upstream's rules keep it to its own
-     * backends -, not written without it; its typed REPC_A and the reference black box written ({@link EmtpVscPlantControlTest}). */
+    /** A converter under EMTHub's PPC shipped as an FMU refused by name - EMTP loads no FMU -, not written without it; the PPC's DLL, read
+     * through upstream's measurement wrapper, written ({@link EmtpVscPlantControlTest}). */
     @Test
-    void refusesAPlantControlReadThroughTheMeasurementWrapper(@TempDir Path tempDir) {
+    void refusesAPlantControlShippedAsAnFmu(@TempDir Path tempDir) {
         EmtpSimulationSettings settings = new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY);
-        Network ppc = ExampleNetworks.withBlackBoxPpcPlantControl(ExampleNetworks.withReactivePowerRepcAPlantControl(bench(), "VSC2"), "VSC2");
-        assertThatThrownBy(() -> EmtpNetlists.write(ppc, tempDir.resolve("ppc"), settings)).isInstanceOf(PowsyblException.class)
-                .hasMessageContaining("VSC2").hasMessageContaining("a plant control read through the measurement wrapper is simulated by Kestrel, ATP,"
-                        + " Xyce and PSCAD only, not by the EMTP backend");
+        Network fmu = ExampleNetworks.withBlackBoxPpcFmuPlantControl(ExampleNetworks.withReactivePowerRepcAPlantControl(bench(), "VSC2"), "VSC2");
+        assertThatThrownBy(() -> EmtpNetlists.write(fmu, tempDir.resolve("fmu"), settings)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("VSC2").hasMessageContaining("shipped as an FMU");
     }
 
     /**

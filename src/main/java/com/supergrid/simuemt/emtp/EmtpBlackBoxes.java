@@ -10,6 +10,7 @@ import com.powsybl.iidm.network.Network;
 import com.powsybl.iidm.network.VoltageSourceConverter;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxArtifact;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxInitialValue;
+import com.powsybl.simuemt.extensions.blackbox.BlackBoxMeasurement;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModel;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModelStore;
 import com.powsybl.simuemt.extensions.blackbox.BlackBoxModels;
@@ -632,12 +633,18 @@ final class EmtpBlackBoxes {
      * currents {@code read} - per unit of {@code currentBase} into it -, and the run's {@code powerStep} on its power, each in the
      * binary's unit and direction; started on the load flow, phase a's angle a step back as every DLL of this backend reads the bus
      * ({@link #converterControl}). Its references, out of the converter, the load flow's until its first call; handed on in the load
-     * convention of the outer loops: {@code <id>_RPOP} and {@code <id>_RPOQ}.
+     * convention of the outer loops: {@code <id>_RPOP} and {@code <id>_RPOQ}. Read through upstream's measurement wrapper - EMTHub's PPC,
+     * declared as its vendor ships it -, its copy of the wrapper in its place, beside its companion file and the vendor's binary, seen as
+     * that copy declares it ({@code BlackBoxMeasurement#hostView}).
      */
     static String[] plantControl(List<EmtpSynchronousMachines.Device> devices, VoltageSourceConverter converter, String id, AveragedVscInitialState initial,
                                  String[] v, String[] read, double currentBase, double angle0, double omega, double timeStepSeconds,
                                  ConverterPowerStep powerStep) {
-        BlackBoxModel<VoltageSourceConverter> model = BlackBoxModels.plantControl(converter);
+        // Read through upstream's measurement wrapper - EMTHub's PPC -, as its copy declares it (BlackBoxMeasurement#hostView): the same
+        // signals, the vendor's parameters then the wrapper's, at the run's step.
+        BlackBoxModel<VoltageSourceConverter> declared = BlackBoxModels.plantControl(converter);
+        boolean measured = BlackBoxMeasurement.isMeasured(declared);
+        BlackBoxModel<VoltageSourceConverter> model = BlackBoxMeasurement.plantControl(converter, DLL_PLATFORM, timeStepSeconds, omega / (2.0 * Math.PI));
         double vbpk = initial.peakPhaseVoltageBase();
         double ibpk = initial.peakPhaseCurrentBase();
         double angle = angle0 - omega * timeStepSeconds;
@@ -694,7 +701,9 @@ final class EmtpBlackBoxes {
             outputs.add(active ? activeOut : reactiveOut);
             initialOutputs.add(active ? -initial.activePower() : -initial.reactivePower());
         }
-        devices.add(instance(id + "_PCB", model, converterDll(converter, model, initial, angle, omega), outputs, initialOutputs, inputs, initialValues));
+        Path dll = measured ? netlistDirectory().resolve(BlackBoxMeasurement.write(converter, declared, DLL_PLATFORM, timeStepSeconds, netlistDirectory()))
+                : converterDll(converter, model, initial, angle, omega);
+        devices.add(instance(id + "_PCB", model, dll, outputs, initialOutputs, inputs, initialValues));
         String activePower = id + "_RPOP";
         String reactivePower = id + "_RPOQ";
         devices.add(EmtpVoltageSourceConverters.scoped(EmtpSynchronousMachines.function(activePower, activePower, List.of(activeOut), initial.activePower(),
