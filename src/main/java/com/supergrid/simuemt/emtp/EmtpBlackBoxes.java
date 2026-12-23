@@ -61,7 +61,8 @@ import static com.supergrid.simuemt.emtp.EmtpNetlistWriter.number;
  * <p>What EMTP writes: a machine's excitation alone, with its stabilizer or with its turbine-governor ({@link #excitation}); its turbine-governor alone or its
  * stabilizer alone, on its rotor's speed ({@link #speedBlackBox}); a converter's inner and outer controls together
  * ({@link #converterControl}); a machine alone, a voltage behind its interface impedance ({@link #machine}), beside a typed simplified
- * AVR and IEEE PSS1A on its field voltage and speed, if any ({@link #typedRegulators}).
+ * AVR and IEEE PSS1A on its field voltage and speed, if any ({@link #typedRegulators}); a generator's whole inverter, as that machine, its
+ * EMFs behind its coupling, their star point isolated ({@link #machine}).
  *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
@@ -663,6 +664,11 @@ final class EmtpBlackBoxes {
      * machine's own angle sets the network's. Measured 2026-11-22 against EMTP's own machine: turned one step, the bus 1.6e-3 off before
      * the fault, drifting to 2.8e-3; two, 4.6e-5 - and every bus 0.37 degree ahead of the load flow from the first period, a step's
      * angle, with {@code Theta0} the bus's angle, 0.73 with it a step on, within 0.006 with it a step back.
+     *
+     * <p>A generator's whole inverter - a wind turbine's - alike, as upstream's ATP writes it: its EMFs behind its coupling, the damping
+     * across its reactance taken into the load flow's EMF ({@code BlackBoxModels#inverterCoupling}), its currents read out of it
+     * ({@code INVERTER_CURRENT_*}), its EMFs given back ({@code INVERTER_EMF_*}); their star point isolated, as the typed WT4B's
+     * ({@link EmtpInjector}): the zero sequence the bus's, which ATP and Kestrel, their sources earthed, add to the EMFs.
      */
     static List<EmtpSynchronousMachines.Device> machine(Generator generator, String[] phaseNodes, double offsetDegrees, EmtpSimulationSettings settings) {
         BlackBoxModel<Generator> model = BlackBoxModels.of(generator);
@@ -676,14 +682,18 @@ final class EmtpBlackBoxes {
         double baseOhm = nominalKv * nominalKv / ratedMva;
         double r = model.getInterfaceResistance();
         double x = model.getInterfaceReactance();
+        // An inverter's EMF drives its current through its coupling as every host builds it, the damping across its reactance with it
+        // (upstream's BlackBoxModels#inverterCoupling) - which this circuit is; a machine's through its interface impedance.
+        boolean inverter = BlackBoxModels.coversInverter(generator);
+        double[] z = inverter ? BlackBoxModels.inverterCoupling(model, settings.nominalFrequencyHz(), dt) : new double[] {r, x};
         // The load flow's operating point, per unit of the machine's rating: V at its angle, I out of it, E = V + (R + jX) I.
         double angle = Math.toRadians(MachineInitialState.terminalAngleDegrees(generator, offsetDegrees));
         double v0 = bus.getV() / nominalKv;
         double[] i0 = MachineInitialState.terminalCurrent(generator, offsetDegrees);
         double vr = v0 * Math.cos(angle);
         double vi = v0 * Math.sin(angle);
-        double er = vr + r * i0[0] - x * i0[1];
-        double ei = vi + r * i0[1] + x * i0[0];
+        double er = vr + z[0] * i0[0] - z[1] * i0[1];
+        double ei = vi + z[0] * i0[1] + z[1] * i0[0];
         double emf = Math.hypot(er, ei);
         double emfAngle = Math.atan2(ei, er);
         double current = Math.hypot(i0[0], i0[1]);
@@ -691,9 +701,14 @@ final class EmtpBlackBoxes {
 
         String id = EmtpVoltageSourceConverters.sanitize(generator.getId());
         String zero = id + "_ZERO";
-        String star = "";
+        // An inverter's EMFs' star point isolated, as the typed WT4B's (EmtpInjector) and upstream's hosts' (Wt4bLogic#INJECTOR_COUPLING_REACTANCE_PU):
+        // held to earth by its reference resistance only; a machine's stator earthed.
+        String star = inverter ? id + "_N" : "";
         List<EmtpSynchronousMachines.Device> devices = new ArrayList<>();
         devices.add(new EmtpSynchronousMachines.Device("_c_cst", List.of("_c_cst;" + zero + ";1;1;" + zero + ",", "0,S1,")));
+        if (inverter) {
+            devices.add(element("_RLC", id + "_NREF", List.of(star), number(NumericalAids.BUS_EARTH_REFERENCE_OHM) + ",0,0,0,0,"));
+        }
         double inductanceH = x * baseOhm / omega;
         String[] v = new String[3];
         String[] i = new String[3];
@@ -744,11 +759,11 @@ final class EmtpBlackBoxes {
                 continue;
             }
             int phase = switch (input.quantity()) {
-                case TERMINAL_VOLTAGE_A_PU, MACHINE_CURRENT_A_PU -> 0;
-                case TERMINAL_VOLTAGE_B_PU, MACHINE_CURRENT_B_PU -> 1;
-                case TERMINAL_VOLTAGE_C_PU, MACHINE_CURRENT_C_PU -> 2;
+                case TERMINAL_VOLTAGE_A_PU, MACHINE_CURRENT_A_PU, INVERTER_CURRENT_A_PU -> 0;
+                case TERMINAL_VOLTAGE_B_PU, MACHINE_CURRENT_B_PU, INVERTER_CURRENT_B_PU -> 1;
+                case TERMINAL_VOLTAGE_C_PU, MACHINE_CURRENT_C_PU, INVERTER_CURRENT_C_PU -> 2;
                 default -> throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': input '" + input.port() + "' reads "
-                        + input.quantity() + ", which EMTP does not feed a black-box machine");
+                        + input.quantity() + ", which EMTP does not feed a black-box machine or inverter");
             };
             double offset = -2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase);
             boolean voltage = input.quantity().name().startsWith("TERMINAL_VOLTAGE");
@@ -774,8 +789,12 @@ final class EmtpBlackBoxes {
         for (BlackBoxSignal output : model.getOutputs()) {
             outputPins.add(id + output.port());
             switch (output.quantity()) {
-                case MACHINE_EMF_A_PU, MACHINE_EMF_B_PU, MACHINE_EMF_C_PU -> {
-                    int phase = output.quantity().ordinal() - BlackBoxQuantity.MACHINE_EMF_A_PU.ordinal();
+                case MACHINE_EMF_A_PU, MACHINE_EMF_B_PU, MACHINE_EMF_C_PU, INVERTER_EMF_A_PU, INVERTER_EMF_B_PU, INVERTER_EMF_C_PU -> {
+                    int phase = switch (output.quantity()) {
+                        case MACHINE_EMF_A_PU, INVERTER_EMF_A_PU -> 0;
+                        case MACHINE_EMF_B_PU, INVERTER_EMF_B_PU -> 1;
+                        default -> 2;
+                    };
                     outputs[phase] = id + output.port();
                     initialOutputValues.add(emf * Math.cos(emfAngle - 2.0 * Math.PI / 3.0 * (phase == 2 ? -1 : phase)));
                 }
@@ -785,7 +804,7 @@ final class EmtpBlackBoxes {
                 case ROTOR_SPEED_PU -> initialOutputValues.add(1.0);
                 case FIELD_CURRENT_PU, INITIAL_FIELD_VOLTAGE_PU -> initialOutputValues.add(0.0);
                 default -> throw new PowsyblException("SimuEmt Plus: generator '" + generator.getId() + "': output '" + output.port() + "' gives "
-                        + output.quantity() + ", which EMTP does not take from a black-box machine");
+                        + output.quantity() + ", which EMTP does not take from a black-box machine or inverter");
             }
         }
         // Pre-initialised, the wrapper's circuit turned a step back, as Theta0 is: the DLL reads the bus a step behind.

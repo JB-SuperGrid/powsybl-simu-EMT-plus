@@ -169,6 +169,8 @@ class EmtpExampleCoverageTest {
             // Upstream's a61e84e5: a WECC PV park, REEC_B and REPC_A, behind its group transformer.
             "createWindAndPvNetwork",
             "createWindAndPvNetworkWithGroupTransformer",
+            // Upstream's WT4B inverter as a black box, its pre-initialisation wrapper around its DLL, its EMFs behind its coupling.
+            "createWindTurbineNetworkWithBlackBoxInverter",
             // Upstream's WECC type 3 turbine, Dynawo's example, its mechanics and REPC_A.
             "createWindType3Network",
             // Upstream's SVSMO3, WECC's STATCOM, on the WT4B's injector.
