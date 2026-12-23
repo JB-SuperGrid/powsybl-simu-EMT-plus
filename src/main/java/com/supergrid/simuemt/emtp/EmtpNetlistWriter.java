@@ -212,11 +212,14 @@ public final class EmtpNetlistWriter {
             }
             if (event instanceof PowerReferenceStep step) {
                 Generator stepped = network.getGenerator(step.generatorId());
-                if (stepped == null || EmtpWindTurbines.isWindTurbine(stepped) ? stepped == null || !EmtpWindTurbines.takesPowerReferenceStep(stepped)
-                        : !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null
-                        && !(BlackBoxModels.coversGovernor(stepped) && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU))) {
+                boolean readsDeviation = stepped != null && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU);
+                boolean taken = stepped != null && (EmtpWindTurbines.isWindTurbine(stepped) ? EmtpWindTurbines.takesPowerReferenceStep(stepped)
+                        : EmtpSynchronousMachines.isMachine(stepped) && (EmtpSynchronousMachines.governor(stepped) != null
+                        || BlackBoxModels.coversGovernor(stepped) && readsDeviation)
+                        || BlackBoxModels.coversInverter(stepped) && readsDeviation);
+                if (!taken) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written,"
-                            + " a black-box governor reading its deviation, a WECC plant control or a type 3 turbine's torque control");
+                            + " a black-box governor or inverter reading its deviation, a WECC plant control or a type 3 turbine's torque control");
                 } else if (events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(step.generatorId())).count() > 1) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped more than once");
                 }
@@ -360,8 +363,13 @@ public final class EmtpNetlistWriter {
                 }
             } else if (BlackBoxModels.coversMachine(generator) || BlackBoxModels.coversInverter(generator)) {
                 Bus bus = generator.getTerminal().getBusBreakerView().getBus();
-                for (EmtpSynchronousMachines.Device device : EmtpBlackBoxes.machine(generator, phaseNodes(bus.getId()),
-                        VectorGroupOffsets.of(network).degrees(bus), settings)) {
+                // A black-box PV park's plant measurement point: its group transformer's grid side.
+                String[] plantNodes = BlackBoxModels.readsPlant(BlackBoxModels.of(generator))
+                        ? phaseNodes(BlackBoxModels.groupTransformer(generator).getTerminal1().getBusBreakerView().getBus().getId()) : null;
+                PowerReferenceStep step = events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(generator.getId()))
+                        .map(PowerReferenceStep.class::cast).findFirst().orElse(null);
+                for (EmtpSynchronousMachines.Device device : EmtpBlackBoxes.machine(generator, phaseNodes(bus.getId()), plantNodes,
+                        VectorGroupOffsets.of(network).degrees(bus), step, settings)) {
                     devices.addBlock(device.part(), device.lines());
                 }
             } else {
