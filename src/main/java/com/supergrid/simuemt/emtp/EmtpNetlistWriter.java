@@ -76,6 +76,7 @@ import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusLoadModel;
 import com.powsybl.simuemt.extensions.infinitebus.InfiniteBusModel;
 import com.powsybl.simuemt.extensions.line.BergeronLineModel;
 import com.powsybl.simuemt.extensions.transformer.TransformerSaturation;
+import com.powsybl.simuemt.extensions.wind.WeccInverter;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -211,10 +212,11 @@ public final class EmtpNetlistWriter {
             }
             if (event instanceof PowerReferenceStep step) {
                 Generator stepped = network.getGenerator(step.generatorId());
-                if (stepped == null || !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null
+                if (stepped == null || EmtpWindTurbines.isWindTurbine(stepped) ? stepped == null || !EmtpWindTurbines.takesPowerReferenceStep(stepped)
+                        : !EmtpSynchronousMachines.isMachine(stepped) || EmtpSynchronousMachines.governor(stepped) == null
                         && !(BlackBoxModels.coversGovernor(stepped) && EmtpBlackBoxes.readsDeviation(stepped, BlackBoxQuantity.ACTIVE_POWER_REFERENCE_DEVIATION_PU))) {
-                    refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written"
-                            + " or a black-box governor reading its deviation");
+                    refused.add("generator '" + step.generatorId() + "''s power reference is stepped, but it is no machine under a governor written,"
+                            + " a black-box governor reading its deviation or a PV park's plant control");
                 } else if (events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(step.generatorId())).count() > 1) {
                     refused.add("generator '" + step.generatorId() + "''s power reference is stepped more than once");
                 }
@@ -332,7 +334,12 @@ public final class EmtpNetlistWriter {
                 Bus bus = generator.getTerminal().getBusBreakerView().getBus();
                 double blocking = events.stream().filter(e -> e instanceof ConverterBlocking b && b.converterId().equals(generator.getId()))
                         .mapToDouble(e -> ((ConverterBlocking) e).timeSeconds()).findFirst().orElse(Double.NaN);
-                for (EmtpSynchronousMachines.Device device : EmtpWindTurbines.turbine(generator, phaseNodes(bus.getId()), blocking, settings)) {
+                String[] plantNodes = WeccInverter.of(generator).hasPlantControl()
+                        ? phaseNodes(WeccInverter.plantTerminal(generator).getBusBreakerView().getBus().getId()) : null;
+                PowerReferenceStep step = events.stream().filter(e -> e instanceof PowerReferenceStep p && p.generatorId().equals(generator.getId()))
+                        .map(PowerReferenceStep.class::cast).findFirst().orElse(null);
+                for (EmtpSynchronousMachines.Device device : EmtpWindTurbines.turbine(generator, phaseNodes(bus.getId()), plantNodes, blocking, step,
+                        settings)) {
                     devices.addBlock(device.part(), device.lines());
                 }
             } else if (EmtpSynchronousMachines.isMachine(generator)) {

@@ -166,6 +166,9 @@ class EmtpExampleCoverageTest {
             "vsc-monopole-island-converter-blackbox",
             "vsc-monopole-island-full-blackbox",
             "createWindTurbineNetwork",
+            // Upstream's a61e84e5: a WECC PV park, REEC_B and REPC_A, behind its group transformer.
+            "createWindAndPvNetwork",
+            "createWindAndPvNetworkWithGroupTransformer",
             "createFourBusNetworkWithThreeWindingsTransformerMagnetizingBranchAndTap",
             "createFourBusNetworkWithPhaseShiftingLegAndWindings",
             "createFourBusNetworkWithPurePhaseShiftingLeg",

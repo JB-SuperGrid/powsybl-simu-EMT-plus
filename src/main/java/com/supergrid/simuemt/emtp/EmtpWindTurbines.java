@@ -6,9 +6,12 @@ package com.supergrid.simuemt.emtp;
 
 import com.powsybl.iidm.network.Bus;
 import com.powsybl.iidm.network.Generator;
-import com.powsybl.simuemt.extensions.GeneratorModel;
 import com.powsybl.simuemt.extensions.circuit.NumericalAids;
 import com.powsybl.simuemt.extensions.circuit.VectorGroupOffsets;
+import com.powsybl.simuemt.extensions.event.PowerReferenceStep;
+import com.powsybl.simuemt.extensions.solar.PvModel;
+import com.powsybl.simuemt.extensions.wind.WeccInverter;
+import com.powsybl.simuemt.extensions.wind.WeccPlantInitialState;
 import com.powsybl.simuemt.extensions.wind.Wt4bInitialState;
 import com.powsybl.simuemt.extensions.wind.Wt4bLogic;
 import com.powsybl.simuemt.extensions.wind.Wt4bModel;
@@ -56,6 +59,12 @@ import static com.supergrid.simuemt.emtp.EmtpVoltageSourceConverters.step;
  * integral frozen through a dip and wound back at {@link Wt4bLogic#PI_ANTI_WINDUP_NI}, from the load flow's state. A negative {@code
  * tHoldIq} is written (the injection held on the voltage).
  *
+ * <p>A WECC PV park ({@link PvModel}, upstream's {@code a61e84e5}) the same way, its REEC_B REEC_A with flat current limits on its commands
+ * through their 10 ms lags ({@link PvModel#CURRENT_LIMIT_INPUT_TIME_CONSTANT_S}), its injection whatever the ride-through, its active power
+ * order the plant control's through Dynawo's slew rate limiter and {@code tPord}, frozen through a dip, within {@code [PMin, PMax]}; its
+ * plant control REPC_A ({@link EmtpPlantControls}) on its group transformer's grid side, probed there, in the PLL's frame, its {@code
+ * Plant_pref} stepped by a {@code PowerReferenceStep}. A type 3 turbine is refused by name.
+ *
  * @author Jean-Baptiste Heyberger : jean-baptiste.heyberger@supergrid-institute.com
  */
 final class EmtpWindTurbines {
@@ -65,18 +74,36 @@ final class EmtpWindTurbines {
     private EmtpWindTurbines() {
     }
 
+    /** Dynawo's slew rate limiter on REEC_B's active power reference, upstream's: its gap to the reference over this, within {@code
+     * [DPMin, DPMax]}. */
+    static final double SLEW_TIME_CONSTANT_S = 0.001;
+
+    /** Whether {@code generator} is a WECC inverter: a WT4B, a PV park ({@link PvModel}) or a type 3 turbine. */
     static boolean isWindTurbine(Generator generator) {
-        return generator.getExtension(GeneratorModel.class) instanceof Wt4bModel;
+        return WeccInverter.of(generator) != null;
     }
 
-    /** Why {@code generator}'s WT4B cannot be written yet - empty if it can. */
+    /** Why {@code generator}'s WECC inverter cannot be written yet - empty if it can. */
     static List<String> unsupportedReasons(Generator generator) {
-        return new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+        if (WeccInverter.of(generator).isTypeThree()) {
+            reasons.add("a WECC type 3 wind turbine is not written by the EMTP backend yet");
+        }
+        return reasons;
     }
 
-    /** {@code generator}'s devices on its bus's phases {@code phaseNodes}, blocked at {@code blockingSeconds} - {@code NaN} for never. */
-    static List<EmtpSynchronousMachines.Device> turbine(Generator generator, String[] phaseNodes, double blockingSeconds, EmtpSimulationSettings settings) {
-        return new Turbine(generator, phaseNodes, blockingSeconds, settings).write();
+    /** Whether {@code generator}'s power reference can be stepped: a PV park's {@code Plant_pref}. */
+    static boolean takesPowerReferenceStep(Generator generator) {
+        WeccInverter inverter = WeccInverter.of(generator);
+        return inverter != null && inverter.hasPlantControl() && !inverter.isTypeThree();
+    }
+
+    /** {@code generator}'s devices on its bus's phases {@code phaseNodes}, its plant control's on {@code plantPhaseNodes} - its group
+     * transformer's grid side, {@code null} without one -, blocked at {@code blockingSeconds} - {@code NaN} for never -, its {@code
+     * Plant_pref} stepped by {@code step}, or not ({@code null}). */
+    static List<EmtpSynchronousMachines.Device> turbine(Generator generator, String[] phaseNodes, String[] plantPhaseNodes, double blockingSeconds,
+                                                        PowerReferenceStep step, EmtpSimulationSettings settings) {
+        return new Turbine(generator, phaseNodes, plantPhaseNodes, blockingSeconds, step, settings).write();
     }
 
     /** One turbine's devices. */
@@ -84,20 +111,25 @@ final class EmtpWindTurbines {
 
         private final Generator generator;
         private final String[] phaseNodes;
+        private final String[] plantPhaseNodes;
         private final double blockingSeconds;
+        private final PowerReferenceStep step;
         private final EmtpSimulationSettings settings;
-        private final Wt4bModel model;
+        private final WeccInverter model;
         private final Wt4bInitialState initial;
         private final Wt4bLogic logic;
         private final String id;
         private final List<EmtpSynchronousMachines.Device> devices = new ArrayList<>();
 
-        private Turbine(Generator generator, String[] phaseNodes, double blockingSeconds, EmtpSimulationSettings settings) {
+        private Turbine(Generator generator, String[] phaseNodes, String[] plantPhaseNodes, double blockingSeconds, PowerReferenceStep step,
+                        EmtpSimulationSettings settings) {
             this.generator = generator;
             this.phaseNodes = phaseNodes;
+            this.plantPhaseNodes = plantPhaseNodes;
             this.blockingSeconds = blockingSeconds;
+            this.step = step;
             this.settings = settings;
-            this.model = (Wt4bModel) generator.getExtension(GeneratorModel.class);
+            this.model = WeccInverter.of(generator);
             this.initial = Wt4bInitialState.of(generator);
             this.logic = new Wt4bLogic(model, initial);
             this.id = EmtpVoltageSourceConverters.sanitize(generator.getId());
@@ -132,9 +164,10 @@ final class EmtpWindTurbines {
         }
 
         private List<EmtpSynchronousMachines.Device> write() {
-            Wt4bModel.ElectricalControl reec = model.getElectricalControl();
-            Wt4bModel.GeneratorConverter regc = model.getGeneratorConverter();
-            Wt4bModel.Pll pll = model.getPll();
+            Wt4bModel.ElectricalControl reec = model.electricalControl();
+            PvModel.ElectricalControl reecB = model.electricalControlB();
+            Wt4bModel.GeneratorConverter regc = model.generatorConverter();
+            Wt4bModel.Pll pll = model.pll();
             double omega = 2.0 * Math.PI * settings.nominalFrequencyHz();
             double dt = settings.timeStepSeconds();
             double vbpk = initial.nominalKv() * 1.0e3 * Math.sqrt(2.0 / 3.0);
@@ -228,6 +261,8 @@ final class EmtpWindTurbines {
             String run = f("RN", List.of(frt), 1.0, "1-u[1]");
             String uf = lag("UF", u, u0, reec.voltageFilterTimeConstant());
             String floored = "0.5*(u[1]+" + number(Wt4bLogic.VOLTAGE_FLOOR_PU) + "+ABS(u[1]-" + number(Wt4bLogic.VOLTAGE_FLOOR_PU) + "))";
+            // The plant control (REPC_A), at its group transformer's grid side, in the PLL's frame: its active and reactive power references.
+            String[] plantReferences = model.hasPlantControl() ? plantControl(theta, jd, jq, omega) : null;
             // The reactive power reference: the load flow's, or the active power's on its power factor; within [QMin, QMax].
             double qRef0 = reec.powerFactorControl() ? Math.tan(initial.powerFactorAngle()) * initial.activePower() : initial.reactivePower();
             double qLim0 = Math.min(Math.max(qRef0, reec.reactivePowerMin()), reec.reactivePowerMax());
@@ -236,6 +271,8 @@ final class EmtpWindTurbines {
                 String pf = lag("PF", n("P"), initial.activePower(), reec.activePowerFilterTimeConstant());
                 qLim = f("QL", List.of(pf), qLim0, clamp("(" + number(Math.tan(initial.powerFactorAngle())) + ")*u[1]", number(reec.reactivePowerMin()),
                         number(reec.reactivePowerMax())));
+            } else if (plantReferences != null) {
+                qLim = f("QL", List.of(plantReferences[1]), qLim0, clamp("u[1]", number(reec.reactivePowerMin()), number(reec.reactivePowerMax())));
             } else {
                 qLim = f("QL", List.of(zero), qLim0, number(qLim0) + "+0*u[1]");
             }
@@ -247,17 +284,20 @@ final class EmtpWindTurbines {
             String ipTable = table("TP", reec.activeCurrentLimit(), uf);
             String iqTable = table("TQ", reec.reactiveCurrentLimit(), uf);
             String imax2 = number(reec.currentMax() * reec.currentMax());
+            // REEC_B's limits (CurrentLimitsCalculationB): on the commands through their lags, its tables flat.
+            String idLimit = reecB == null ? n("IDC") : lag("LMD", n("IDC"), id0, PvModel.CURRENT_LIMIT_INPUT_TIME_CONSTANT_S);
+            String iqLimit = reecB == null ? n("IC") : lag("LMQ", n("IC"), iq0, PvModel.CURRENT_LIMIT_INPUT_TIME_CONSTANT_S);
             String headroom = "SQRT(0.5*((" + imax2 + "-u[2]*u[2])+ABS(" + imax2 + "-u[2]*u[2])))";
             String ipLimit;
             String iqMax;
             if (reec.activePowerPriority()) {
                 ipLimit = f("IPR", List.of(ipTable), logic.activeCurrentLimit0(), min("u[1]", number(reec.currentMax())));
-                iqMax = f("IQM", List.of(iqTable, n("IDC")), Math.min(Wt4bModel.ElectricalControl.limitAt(reec.reactiveCurrentLimit(), u0),
+                iqMax = f("IQM", List.of(iqTable, idLimit), Math.min(Wt4bModel.ElectricalControl.limitAt(reec.reactiveCurrentLimit(), u0),
                         Math.sqrt(Math.max(reec.currentMax() * reec.currentMax() - id0 * id0, 0.0))), min("u[1]", headroom));
             } else {
                 iqMax = f("IQM", List.of(iqTable), Math.min(Wt4bModel.ElectricalControl.limitAt(reec.reactiveCurrentLimit(), u0), reec.currentMax()),
                         min("u[1]", number(reec.currentMax())));
-                ipLimit = f("IPR", List.of(ipTable, n("IC")), logic.activeCurrentLimit0(), min("u[1]", headroom));
+                ipLimit = f("IPR", List.of(ipTable, iqLimit), logic.activeCurrentLimit0(), min("u[1]", headroom));
             }
             String ipMax = ipLimit;
             if (reec.activeCurrentLimitHoldTime() > 0.0) {
@@ -293,14 +333,19 @@ final class EmtpWindTurbines {
             String low = "0.5*((" + deviation + "-(" + number(reec.injectionDeadbandLow()) + "))-ABS(" + deviation + "-(" + number(reec.injectionDeadbandLow()) + ")))";
             f("DZ", List.of(uf), 0.0, "(" + number(reec.injectionGain()) + ")*(" + high + "+" + low + ")");
             String injection = f("IV", List.of(n("DZ")), 0.0, clamp("u[1]", number(reec.injectionMin()), number(reec.injectionMax())));
-            if (reec.injectionHoldTime() != 0.0) {
+            if (reecB != null) {
+                // REEC_B's: whatever the ride-through.
+                f("IJ", List.of(injection), 0.0, "u[1]");
+            } else if (reec.injectionHoldTime() != 0.0) {
                 String held = reec.injectionHoldTime() < 0.0 ? "u[4]" : number(reec.frozenInjection());
                 f("IJ", List.of(frt, run, since, injection), 0.0, "u[1]*u[4]+u[2]*" + step("(" + number(Math.abs(reec.injectionHoldTime())) + ")-u[3]") + "*" + held);
             } else {
                 f("IJ", List.of(frt, injection), 0.0, "u[1]*u[2]");
             }
             String iqCommand = f("IC", List.of(iqBase, n("IJ"), iqMax), iq0, clamp("u[1]+u[2]", "-u[3]", "u[3]"));
-            String idCommand = f("IDC", List.of(uf, ipMax), id0, clamp("(" + number(logic.activePowerOrder()) + ")/(" + floored + ")", "0", "u[2]"));
+            String order = plantReferences == null ? f("PO", List.of(zero), logic.activePowerOrder(), number(logic.activePowerOrder()) + "+0*u[1]")
+                    : activePowerOrder(reecB, plantReferences[0], run);
+            String idCommand = f("IDC", List.of(uf, ipMax, order), id0, clamp("u[3]/(" + floored + ")", "0", "u[2]"));
 
             // REGC_A: the active current's lag, its rise at most Rrpwr, within the low voltage power logic's limit if on.
             f("GDE", List.of(idCommand, n("GD")), 0.0, min("(u[1]-u[2])/" + number(regc.converterTimeConstant()), number(regc.activeCurrentRecoveryRate())));
@@ -343,6 +388,58 @@ final class EmtpWindTurbines {
                         number(vbpk) + "*(u[1]*COS(u[3]+(" + number(ahead) + "))-u[2]*SIN(u[3]+(" + number(ahead) + ")))");
             }
             return devices;
+        }
+
+        /**
+         * Its REPC_A ({@link EmtpPlantControls#repcA}) at its group transformer's grid side: that bus's voltage on the PLL's frame {@code
+         * theta} - the group transformer YNy0, the frame the same on both sides -, the injector's currents {@code jd}, {@code jq} (WECC's
+         * {@code id - j iq}, what the transformer carries, in pu), the PLL's speed; {@code Plant_pref} the load flow's power there, stepped
+         * by the run's power step. Its powers and voltage there recorded ({@code control:<id>_PPP}, {@code _PPQ}, {@code _PPV}). Returns
+         * its active and reactive power references, generator convention.
+         */
+        private String[] plantControl(String theta, String jd, String jq, double omega) {
+            WeccPlantInitialState plant = WeccPlantInitialState.of(generator, model, initial);
+            double crest = plant.busNominalKv() * 1.0e3 * Math.sqrt(2.0 / 3.0);
+            String zero = n("ZERO");
+            String[] h = new String[3];
+            for (int k = 0; k < 3; k++) {
+                char phase = "abc".charAt(k);
+                h[k] = n("H" + phase);
+                devices.add(element("_cI", n("HPR" + phase), List.of(plantPhaseNodes[k], "", zero, h[k], n("HPRI" + phase), n("HPRP" + phase)),
+                        "-1,1E15,0,0,0,0,>v,0,0,"));
+            }
+            String hvd = n("HVD");
+            String hvq = n("HVQ");
+            devices.add(EmtpVoltageSourceConverters.park(hvd, hvd, h, theta, "COS", crest, plant.directVoltage(), false));
+            devices.add(EmtpVoltageSourceConverters.park(hvq, hvq, h, theta, "SIN", crest, plant.quadratureVoltage(), true));
+            // WECC's id - j iq into REPC_A's id + j iq.
+            String hiq = f("HIQ", List.of(jq), -initial.reactiveCurrent(), "-u[1]");
+            recorded("PPP", List.of(hvd, hvq, jd, jq), plant.activePower(), "u[1]*u[3]-u[2]*u[4]");
+            recorded("PPQ", List.of(hvd, hvq, jd, jq), plant.reactivePower(), "u[2]*u[3]+u[1]*u[4]");
+            recorded("PPV", List.of(hvd, hvq), plant.voltage(), "SQRT(u[1]*u[1]+u[2]*u[2])");
+            String stepped = step == null ? "+0*u[1]" : "+0*u[1]+(" + number(step.deltaPu()) + ")*" + step("t-("
+                    + number(NumericalAids.switchingInstant(step.timeSeconds(), settings.timeStepSeconds())) + ")");
+            String plantReference = f("HPS", List.of(zero), plant.activePower(), "(" + number(plant.activePower()) + ")" + stepped);
+            String speed = f("OM", List.of(n("WD")), omega, "(" + number(omega) + ")+u[1]");
+            return EmtpPlantControls.repcA(devices, local -> n("W" + local), model.plantVoltageBranch(), model.plantFrequencyBranch(), hvd, hvq, jd, hiq,
+                    speed, omega, new double[] {plant.directVoltage(), plant.quadratureVoltage(), initial.activeCurrent(), -initial.reactiveCurrent()},
+                    plant.outputActivePower(), plant.outputReactivePower(), plantReference);
+        }
+
+        /**
+         * REEC_B's active power order from the plant control's reference {@code pRef}: Dynawo's slew rate limiter - its gap over {@link
+         * #SLEW_TIME_CONSTANT_S}, within {@code [DPMin, DPMax]} -, then its lag {@code tPord} frozen during a ride-through ({@code
+         * running} 0), then {@code [PMin, PMax]}.
+         */
+        private String activePowerOrder(PvModel.ElectricalControl reec, String pRef, String running) {
+            double p0 = initial.activePower();
+            f("PSE", List.of(pRef, n("PSL")), 0.0, clamp("(u[1]-u[2])/" + number(SLEW_TIME_CONSTANT_S), number(reec.activePowerRateMin()),
+                    number(reec.activePowerRateMax())));
+            integral("PSL", n("PSE"), p0);
+            f("PRN", List.of(running, n("PSL"), n("PRD")), 0.0, "u[1]*(u[2]-u[3])/" + number(reec.activePowerOrderTimeConstant()));
+            integral("PRD", n("PRN"), p0);
+            return f("PLM", List.of(n("PRD")), Math.min(Math.max(p0, reec.activePowerMin()), reec.activePowerMax()), clamp("u[1]",
+                    number(reec.activePowerMin()), number(reec.activePowerMax())));
         }
 
         /**

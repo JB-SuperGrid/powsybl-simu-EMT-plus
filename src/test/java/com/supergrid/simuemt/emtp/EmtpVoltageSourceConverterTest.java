@@ -356,6 +356,18 @@ class EmtpVoltageSourceConverterTest {
                 "_D0;VSC2_CDIE;2;2;VSC2_CL," + ret + ",", "_RLC;VSC2_CDRE;2;2;VSC2_CE,VSC2_CL,").noneMatch(l -> l.startsWith("_RLC;VSC1_CDC2;2;2;VSC1_MID,VSC1_CE"));
     }
 
+    /** A converter under a plant control (upstream's REPC_A, typed or as a black box) refused by name, not written without it. */
+    @Test
+    void refusesAConvertersPlantControl(@TempDir Path tempDir) {
+        EmtpSimulationSettings settings = new EmtpSimulationSettings(20.0e-6, 0.1, FREQUENCY);
+        Network typed = ExampleNetworks.withRepcAPlantControl(bench(), "VSC2");
+        assertThatThrownBy(() -> EmtpNetlists.write(typed, tempDir.resolve("typed"), settings)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("VSC2").hasMessageContaining("its plant control (REPC_A, typed or black box) is not written");
+        Network box = ExampleNetworks.withBlackBoxRepcAPlantControl(ExampleNetworks.withRepcAPlantControl(bench(), "VSC2"), "VSC2");
+        assertThatThrownBy(() -> EmtpNetlists.write(box, tempDir.resolve("box"), settings)).isInstanceOf(PowsyblException.class)
+                .hasMessageContaining("its plant control (REPC_A, typed or black box) is not written");
+    }
+
     /**
      * A blockable converter whose AC side is earthed refused, as upstream's backends refuse it ({@code VscCommonModePath#refuse}): blocked
      * between the infinite buses themselves ({@code vsc-monopole-infinite-buses-2}), VSC2's EMFs, centred on its DC midpoint, sit half its

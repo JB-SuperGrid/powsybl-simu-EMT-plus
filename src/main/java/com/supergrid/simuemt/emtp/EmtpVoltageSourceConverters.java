@@ -166,6 +166,11 @@ final class EmtpVoltageSourceConverters {
             reasons.add("its transformer is described by the converter (" + ConverterTransformer.NAME + " location=\"converter\"),"
                     + " which EMTP's netlist does not add");
         }
+        // A plant control on its outer loops' references, upstream's fe4780eb and c2ddb24c: not written yet, refused rather than left out.
+        if (converter.getExtension(com.powsybl.simuemt.extensions.hvdc.plant.VscPlantControlModel.class) != null
+                || com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.plantControl(converter) != null) {
+            reasons.add("its plant control (REPC_A, typed or black box) is not written by the EMTP backend yet");
+        }
         if (converter.getExtension(VscControlModel.class) instanceof GridFormingControl gridForming) {
             reasons.addAll(EmtpGridFormingControls.unsupportedReasons(gridForming));
         } else if (com.powsybl.simuemt.extensions.blackbox.BlackBoxModels.coversConverterControl(converter)) {
