@@ -317,8 +317,8 @@ class EmtpExampleCoverageTest {
                 .toList();
     }
 
-    /** Upstream's IEEE 118-bus study ({@code d6d6038a}): at 60 Hz, which this class's runs at 50 Hz are not - its run, and PSCAD
-     * Professional's upstream asks for, left to a run of its own. */
+    /** Upstream's IEEE 118-bus study ({@code d6d6038a}): at 60 Hz, which this class's runs at 50 Hz are not - run in {@link
+     * EmtpIeee118Test}, and in PSCAD Professional, as upstream asks, in {@code PscadProIeee118Test}. */
     private static final String IEEE_118 = "ieee118";
 
     /** The one example held looser: its magnetizing admittance 1.6 times rated (G 3.3e-4 S, B -1e-3 S), which the writer hangs mid-T as
